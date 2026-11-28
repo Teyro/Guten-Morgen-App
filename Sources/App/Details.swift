@@ -289,6 +289,7 @@ struct VertretungAnsicht: View {
                     }
                     ForEach(p.hinweise, id: \.self) { h in Label(h, systemImage: "exclamationmark.bubble.fill") }
                 }
+                if e.flurfunk { FlurfunkHeute(kern: kern) }
                 if !p.alleHinweise.isEmpty {
                     Section("Wichtig (für alle)") { ForEach(p.alleHinweise, id: \.self) { Text($0).font(.callout) } }
                 }
@@ -300,6 +301,8 @@ struct VertretungAnsicht: View {
                 }
             } else {
                 Text(kern.vertretungFehler.isEmpty ? "Noch kein Vertretungsplan geladen." : kern.vertretungFehler).foregroundStyle(.secondary)
+                // morgens oft schneller als der Plan im Ordner
+                if e.flurfunk { FlurfunkHeute(kern: kern) }
             }
             statistik
         }

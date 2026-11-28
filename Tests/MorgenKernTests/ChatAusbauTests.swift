@@ -1,0 +1,120 @@
+import XCTest
+@testable import MorgenKern
+
+private func json(_ s: String) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any]) }
+
+final class ChatAusbauTests: XCTestCase {
+    /// Antwort (ohne Zitat), Reaktion, Bearbeitung, Löschung, Einladung, Direktchat aus m.direct mit Profilbild der Person
+    func testBeziehungenEinladungDirekt() throws {
+        let s = #"""
+        {"next_batch":"s1","account_data":{"events":[{"type":"m.direct","content":{"@kim:s":["!d:s"]}}]},
+         "rooms":{"invite":{"!e:s":{"invite_state":{"events":[
+            {"type":"m.room.member","state_key":"@eltern.max:s","sender":"@eltern.max:s","content":{"displayname":"Eltern von Max","membership":"join"}},
+            {"type":"m.room.member","state_key":"@ich:s","sender":"@eltern.max:s","content":{"membership":"invite"}}]}}},
+          "join":{"!d:s":{"timeline":{"prev_batch":"p0","events":[
+            {"type":"m.room.member","state_key":"@kim:s","sender":"@kim:s","content":{"displayname":"Kim","avatar_url":"mxc://s/kim"}},
+            {"type":"m.room.message","event_id":"$1","sender":"@kim:s","origin_server_ts":1700000000000,"content":{"msgtype":"m.text","body":"Hallo"}},
+            {"type":"m.room.message","event_id":"$2","sender":"@ich:s","origin_server_ts":1700000001000,"content":{"msgtype":"m.text","body":"> <@kim:s> Hallo\n\nMoin!","m.relates_to":{"m.in_reply_to":{"event_id":"$1"}}}},
+            {"type":"m.reaction","event_id":"$3","sender":"@ich:s","content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$1","key":"👍"}}},
+            {"type":"m.reaction","event_id":"$4","sender":"@kim:s","content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$1","key":"👍"}}},
+            {"type":"m.room.message","event_id":"$5","sender":"@kim:s","origin_server_ts":1700000002000,"content":{"body":"* Hallo du","m.new_content":{"msgtype":"m.text","body":"Hallo du"},"m.relates_to":{"rel_type":"m.replace","event_id":"$1"}}},
+            {"type":"m.room.message","event_id":"$6","sender":"@kim:s","origin_server_ts":1700000003000,"content":{"msgtype":"m.text","body":"weg"}},
+            {"type":"m.room.redaction","event_id":"$7","sender":"@kim:s","redacts":"$6","content":{}},
+            {"type":"m.room.redaction","event_id":"$8","sender":"@kim:s","redacts":"$4","content":{}}]},
+            "ephemeral":{"events":[{"type":"m.typing","content":{"user_ids":["@kim:s","@ich:s"]}}]}}}}}
+        """#
+        let j = try json(s)
+        let direkt = try XCTUnwrap(Matrix.direkt(j))
+        let r = Matrix.einarbeiten(j, in: [], ich: "@ich:s", direkt: direkt).raeume
+        let d = try XCTUnwrap(r.first { $0.id == "!d:s" })
+        XCTAssertEqual(d.name, "Kim")
+        XCTAssertEqual(d.bild, "mxc://s/kim")
+        XCTAssertFalse(d.gruppe)
+        XCTAssertEqual(d.vorher, "p0")
+        XCTAssertEqual(d.tippen, ["@kim:s"])
+        XCTAssertEqual(d.nachrichten.map(\.text), ["Hallo du", "Moin!"])
+        XCTAssertTrue(d.nachrichten[0].bearbeitet)
+        XCTAssertEqual(d.nachrichten[1].antwortAuf, "$1")
+        XCTAssertEqual(d.nachrichten[0].reaktionenGruppiert.map(\.emoji), ["👍"])
+        XCTAssertEqual(d.nachrichten[0].reaktionenGruppiert[0].wer, ["@ich:s"])
+        let e = try XCTUnwrap(r.first { $0.id == "!e:s" })
+        XCTAssertTrue(e.einladung)
+        XCTAssertEqual(e.name, "Eltern von Max")
+        // nach dem Annehmen kommt der Raum unter „join“ → keine Einladung mehr
+        let r2 = Matrix.einarbeiten(try json(#"{"next_batch":"s2","rooms":{"join":{"!e:s":{"timeline":{"events":[]}}}}}"#), in: r, ich: "@ich:s").raeume
+        XCTAssertFalse(try XCTUnwrap(r2.first { $0.id == "!e:s" }).einladung)
+    }
+
+    /// Ältere Nachrichten kommen vorne dazu, Dubletten nicht
+    func testAelter() throws {
+        var raum = Matrix.Raum(id: "!a:s")
+        raum.nachrichten = [Matrix.Nachricht(id: "$3", absender: "@a:s", text: "neu", zeit: Date())]
+        let j = try json(#"{"end":"e1","chunk":[{"type":"m.room.message","event_id":"$3","sender":"@a:s","origin_server_ts":3,"content":{"body":"neu"}},{"type":"m.room.message","event_id":"$2","sender":"@a:s","origin_server_ts":2,"content":{"body":"zwei"}},{"type":"m.room.message","event_id":"$1","sender":"@b:s","origin_server_ts":1,"content":{"body":"eins"}}],"state":[{"type":"m.room.member","state_key":"@b:s","content":{"displayname":"Bea"}}]}"#)
+        Matrix.aelterEinarbeiten(j, in: &raum)
+        XCTAssertEqual(raum.nachrichten.map(\.text), ["eins", "zwei", "neu"])
+        XCTAssertEqual(raum.vorher, "e1")
+        XCTAssertEqual(raum.name(von: "@b:s"), "Bea")
+    }
+}
+
+final class FussballPlanTests: XCTestCase {
+    private func tag(_ iso: String) -> Date {
+        let t = iso.split(separator: "-").compactMap { Int($0) }
+        return Zeit.kalender.date(from: DateComponents(year: t[0], month: t[1], day: t[2], hour: 12))!
+    }
+
+    func testAushangUndKalender() {
+        // Montag 30.11.2026: Aushang
+        let mo = FussballPlan.tag(tag("2026-11-30"), kalender: nil)
+        XCTAssertEqual(mo.count, 4)
+        XCTAssertEqual(mo[0].platz, "blau"); XCTAssertEqual(mo[0].klassen, "Jahrgang 3")
+        XCTAssertEqual(mo[1].klassen, "VSK + 1")
+        XCTAssertTrue(mo[3].maedchen)
+        XCTAssertTrue(FussballPlan.tag(tag("2026-11-29"), kalender: nil).isEmpty) // Sonntag
+        // Kalender sagt etwas → der gilt
+        let k = FussballPlan.tag(tag("2026-11-30"), kalender: ["2. Pause Jahrgang 4 bunt Mädchen", "Jahrgang 1 / VSK blau"])
+        XCTAssertEqual(k.map(\.pause), [1, 2])
+        XCTAssertEqual(k[0].klassen, "VSK + 1"); XCTAssertEqual(k[1].platz, "bunt"); XCTAssertTrue(k[1].maedchen)
+        XCTAssertTrue(FussballPlan.tag(tag("2026-11-30"), kalender: ["Fußball fällt aus"]).isEmpty)
+        XCTAssertEqual(FussballPlan.jahrgang("VSKb"), 0); XCTAssertEqual(FussballPlan.jahrgang("3c"), 3)
+    }
+}
+
+final class FlurfunkTests: XCTestCase {
+    func testRegeln() {
+        XCTAssertEqual(Flurfunk.klassen("Wer kann in die 2c und 4 a? VSK 1 auch"), ["2c", "4a", "vsk1"])
+        XCTAssertEqual(Flurfunk.stunden("3./4. Stunde und 6. Std"), [3, 4, 6])
+        XCTAssertEqual(Flurfunk.stunden("die ersten Stunde"), [1])
+        XCTAssertEqual(Flurfunk.stunden("1.-3. Stunde, 1. Pause"), [1, 2, 3])
+        XCTAssertEqual(Flurfunk.art("Bin heute krank, sorry", anhang: nil), .krank)
+        XCTAssertEqual(Flurfunk.art("Kann jemand die 3b in der 2. Stunde nehmen?", anhang: nil), .frage)
+        XCTAssertEqual(Flurfunk.art("Übernehme ich!", anhang: nil), .vertretung)
+        XCTAssertEqual(Flurfunk.art("Neuer Vertretungsplan ist hochgeladen", anhang: nil), .plan)
+        XCTAssertNil(Flurfunk.art("Guten Morgen ☀️", anhang: nil))
+        XCTAssertEqual(Flurfunk.art("", anhang: Matrix.Anhang(art: .bild, mxc: "mxc://s/a", name: "IMG_1.jpg")), .plan)
+        XCTAssertTrue(Flurfunk.meins("Sta übernimmt die 1a", kuerzel: ["Sta"], namen: [], klassen: []))
+        XCTAssertFalse(Flurfunk.meins("Stadtteilschule", kuerzel: ["Sta"], namen: [], klassen: []))
+        XCTAssertTrue(Flurfunk.meins("2B ist heute aufgeteilt", kuerzel: [], namen: [], klassen: ["2b"]))
+    }
+
+    func testAuswertung() {
+        let k = Zeit.kalender
+        func zeit(_ tag: Int, _ h: Int, _ m: Int) -> Date { k.date(from: DateComponents(year: 2026, month: 11, day: tag, hour: h, minute: m))! }
+        let h = [
+            Flurfunk.Hinweis(id: "1", art: .krank, text: "krank", wer: "A", zeit: zeit(23, 7, 31)),
+            Flurfunk.Hinweis(id: "2", art: .plan, text: "", wer: "B", zeit: zeit(23, 7, 50)),
+            Flurfunk.Hinweis(id: "3", art: .plan, text: "", wer: "B", zeit: zeit(23, 8, 20)),
+            Flurfunk.Hinweis(id: "4", art: .plan, text: "", wer: "B", zeit: zeit(24, 7, 40), klassen: ["2c"]),
+            Flurfunk.Hinweis(id: "5", art: .frage, text: "2c 3. Std?", wer: "C", zeit: zeit(24, 7, 45), klassen: ["2c"], stunden: [3], meins: true),
+        ]
+        let a = Flurfunk.auswerten(h, nachrichten: 12)
+        XCTAssertEqual(a.tage, 2)
+        XCTAssertEqual(a.planUm, "7:50")
+        XCTAssertEqual(a.krankUm, "7:31")
+        XCTAssertEqual(a.nachtraege, 1)
+        XCTAssertEqual(a.klassen.first?.0, "2c")
+        XCTAssertEqual(a.meins, 1)
+        XCTAssertTrue(Flurfunk.imFenster(zeit(24, 7, 45)))
+        XCTAssertFalse(Flurfunk.imFenster(zeit(28, 8, 0))) // Samstag
+    }
+}

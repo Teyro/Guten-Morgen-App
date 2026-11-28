@@ -398,7 +398,7 @@ public enum SchulKalender {
         return "\(Zeit.wochentag(d).prefix(2)), \(teile[2]).\(teile[1])."
     }
 
-    private static func rohtext(_ adresse: String) async throws -> String {
+    public static func rohtext(_ adresse: String) async throws -> String {
         guard let u = URL(string: adresse.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "webcal://", with: "https://")) else { throw URLError(.badURL) }
         let (d, s) = try await Netz.daten(u, zeit: 20)
         guard s == 200 else { throw URLError(.badServerResponse) }

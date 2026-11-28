@@ -142,7 +142,7 @@ struct HauptAnsicht: View {
         case .termine: termineKarte
         case .post: if !kern.post.isEmpty { Karte(symbol: "shippingbox.fill", farbe: .blue, titel: "Post & Pakete") { Text(kern.post) } }
         case .fussball: Button { pfad = [.fussball] } label: {
-                Karte(symbol: "soccerball", farbe: .green, titel: "Fußballplatz") { Text("Pausenbelegung ansehen ›").foregroundStyle(.secondary) }
+                Karte(symbol: "soccerball", farbe: .green, titel: "Fußballplatz \(kern.schulTagName)") { FussballTabelle(belegung: kern.fussballHeute) }
         }.buttonStyle(.plain)
         case .personal: if PersonalZugang.vollstaendig || !PersonalAblage.dateien().isEmpty { PersonalKarte { pfad = [.personal] } }
         }
@@ -739,6 +739,10 @@ struct EinstellungenAnsicht: View {
             } header: { Text("Schultermine") } footer: { Text("Öffentlicher Kalender der Schule (z. B. aus IServ „Abonnieren“). Die kommenden Termine stehen dann in der Schul-Übersicht.") }
 
             Section {
+                TextField("Fußball-Kalender (ICS-Link)", text: $k.einstellungen.fussballKalender).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            } header: { Text("Fußballplatz") } footer: { Text("Termine wie „2. Pause Jahrgang 4 bunt Mädchen“ oder „Fußball fällt aus“. Ohne Kalender (oder an Tagen ohne Eintrag) gilt der Aushang.") }
+
+            Section {
                 Toggle("Speiseplan zeigen", isOn: $k.einstellungen.mensa)
                 if kern.einstellungen.mensa {
                     TextField("Adresse des Kantinen-Portals (https://…)", text: $k.einstellungen.mensaAdresse).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -826,6 +830,13 @@ struct EinstellungenAnsicht: View {
                     HStack { Text("Zusammenfassung zu Hause um"); Spacer(); TextField("18:00", text: $k.einstellungen.chatZusammenfassung).multilineTextAlignment(.trailing).frame(width: 80) }
                 }
             } header: { Text("Chat") } footer: { Text("In der Schule und unterwegs kommt jede Nachricht sofort. Zu Hause ist Ruhe – dann kommt abends eine Zusammenfassung. \(Marke.schule ? "Ohne Standort zählt Schultag 6–17 Uhr als Arbeit, sonst als zu Hause." : "„Zu Hause“ = gespeicherter Ort (Zuhause und Unterwegs → Orte); ohne Standort zählt Schultag 6–17 Uhr als Arbeit.") Der Chat muss einmal geöffnet worden sein.") }
+            Section {
+                Toggle("Flurfunk für den Vertretungsplan nutzen", isOn: $k.einstellungen.flurfunk)
+                if kern.einstellungen.flurfunk {
+                    HStack { Text("Chat"); Spacer(); TextField("Flurfunk", text: $k.einstellungen.flurfunkRaum).multilineTextAlignment(.trailing).autocorrectionDisabled() }
+                    NavigationLink { FlurfunkAuswertungAnsicht(kern: kern) } label: { Label("Letzte Wochen auswerten", systemImage: "wand.and.stars") }
+                }
+            } header: { Text("Flurfunk · experimentell") } footer: { Text("Liest morgens den Flurfunk-Chat mit: Krankmeldungen, „Wer kann …?“, wer übernimmt und das Foto des Plans stehen dann im Vertretungsplan unter „Flurfunk heute“ – was dich (Kürzel, Name, deine Klassen) betrifft, steht oben. Bleibt alles auf dem Gerät.") }
     }
 
     @ViewBuilder private var zuhause: some View {

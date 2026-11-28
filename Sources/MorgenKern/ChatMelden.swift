@@ -21,7 +21,7 @@ public enum ChatMelden {
     /// Neue Nachrichten anderer aus einem /sync ab [seit]; [namen] = bekannte Raumnamen (Folge-Syncs liefern sie nicht mit)
     public static func neue(_ j: [String: Any], ich: String, namen: inout [String: String]) -> [Neu] {
         var neu: [Neu] = []
-        for r in Matrix.einarbeiten(j, in: []).raeume {
+        for r in Matrix.einarbeiten(j, in: [], ich: ich).raeume {
             if r.name != "Chat" { namen[r.id] = r.name }
             for n in r.nachrichten where n.absender != ich {
                 neu.append(Neu(id: n.id, raum: namen[r.id] ?? r.name, absender: r.name(von: n.absender), text: n.text))

@@ -1,5 +1,7 @@
 import SwiftUI
 import QuickLook
+import PhotosUI
+import UniformTypeIdentifiers
 import MorgenKern
 
 /// Chat (Matrix/Element der Schule) – angemeldet mit den IServ-Zugangsdaten, aktuell gehalten per Long-Poll, solange der Chat offen ist.
@@ -8,36 +10,34 @@ import MorgenKern
     var raeume: [Matrix.Raum] = []
     var fehler = ""
     var laedt = false
+    /// Person → Direktchats („m.direct“, wie Element)
+    var direkt: [String: [String]] = [:]
+    /// Profile, die der Raum nicht mitliefert (Profilbilder einzelner Personen)
+    var profile: [String: Matrix.Person] = [:]
     private var matrix: Matrix?
     private var weiter = ""
     private var schleife: Task<Void, Never>?
     @ObservationIgnored private let bilder = NSCache<NSString, UIImage>()
+    @ObservationIgnored private var gefragt = Set<String>()
+    @ObservationIgnored private var getipptAm = Date.distantPast
 
     var ich: String { matrix?.ich ?? "" }
     var ungelesen: Int { raeume.reduce(0) { $0 + $1.ungelesen } }
+    var angemeldet: Bool { matrix != nil }
 
     /// Anmelden (Token bleibt im Schlüsselbund) und Abrufe starten
     func start(_ kern: Kern) {
         guard schleife == nil else { return }
         schleife = Task {
-            if matrix == nil, let s = Schluesselbund.lesen("matrix"), let tab = s.firstIndex(of: "\t") {
-                matrix = Matrix(token: String(s[s.index(after: tab)...]), ich: String(s[..<tab]))
-            }
             while !Task.isCancelled {
                 do {
-                    if matrix == nil {
-                        let b = kern.einstellungen.iservBenutzer, p = kern.iservPasswort
-                        guard !b.isEmpty, !p.isEmpty else { fehler = "Bitte zuerst IServ in den Einstellungen einrichten – der Chat nutzt dieselbe Anmeldung."; break }
-                        laedt = true
-                        let m = try await Matrix.anmelden(benutzer: b, passwort: p)
-                        matrix = m; Schluesselbund.speichern(m.ich + "\t" + m.token, "matrix")
-                        kern.speichern(); await kern.widgetUebergeben() // Widget braucht das Token für Mitteilungen
-                    }
-                    guard let m = matrix else { break }
+                    guard let m = try await anmelden(kern) else { break }
                     laedt = raeume.isEmpty
                     let j = try await m.sync(seit: weiter, warten: weiter.isEmpty ? 0 : 25_000)
-                    (raeume, weiter) = Matrix.einarbeiten(j, in: raeume)
+                    if let d = Matrix.direkt(j) { direkt = d }
+                    (raeume, weiter) = Matrix.einarbeiten(j, in: raeume, ich: m.ich, direkt: direkt)
                     fehler = ""; laedt = false
+                    profileNachladen()
                 } catch Matrix.Fehler.anmeldung where matrix != nil {
                     matrix = nil; weiter = ""; Schluesselbund.speichern("", "matrix") // Token abgelaufen → neu anmelden
                 } catch Matrix.Fehler.anmeldung {
@@ -53,7 +53,53 @@ import MorgenKern
         }
     }
 
+    /// Gemerktes Token oder neu anmelden; nil = IServ fehlt (Fehler steht dann in [fehler])
+    func anmelden(_ kern: Kern) async throws -> Matrix? {
+        if matrix == nil, let s = Schluesselbund.lesen("matrix"), let tab = s.firstIndex(of: "\t") {
+            matrix = Matrix(token: String(s[s.index(after: tab)...]), ich: String(s[..<tab]))
+        }
+        if let matrix { return matrix }
+        let b = kern.einstellungen.iservBenutzer, p = kern.iservPasswort
+        guard !b.isEmpty, !p.isEmpty else { fehler = "Bitte zuerst IServ in den Einstellungen einrichten – der Chat nutzt dieselbe Anmeldung."; return nil }
+        laedt = true
+        let m = try await Matrix.anmelden(benutzer: b, passwort: p)
+        matrix = m; Schluesselbund.speichern(m.ich + "\t" + m.token, "matrix")
+        kern.speichern(); await kern.widgetUebergeben() // Widget braucht das Token für Mitteilungen
+        return m
+    }
+
     func stop() { schleife?.cancel(); schleife = nil }
+
+    /// Profilbild/Name für Personen holen, die der Raum ohne Bild liefert (Direktchats, Absender in Gruppen)
+    private func profileNachladen() {
+        guard let m = matrix else { return }
+        var ids = Set<String>()
+        for r in raeume {
+            if !r.gegenueber.isEmpty { ids.insert(r.gegenueber) }
+            if !r.einlader.isEmpty { ids.insert(r.einlader) }
+            for n in r.nachrichten.suffix(40) where n.absender != m.ich { ids.insert(n.absender) }
+        }
+        let fehlen = ids.filter { id in !gefragt.contains(id) && !raeume.contains { ($0.bilder[id] ?? "").isEmpty == false } }
+        guard !fehlen.isEmpty else { return }
+        gefragt.formUnion(fehlen)
+        Task {
+            for id in fehlen.prefix(60) { if let p = await m.profil(id) { profile[id] = p } }
+        }
+    }
+
+    func bild(von id: String, in r: Matrix.Raum) -> String {
+        if let b = r.bilder[id], !b.isEmpty { return b }
+        return profile[id]?.bild ?? ""
+    }
+    func name(von id: String, in r: Matrix.Raum) -> String { r.namen[id] ?? profile[id]?.name ?? Matrix.lokal(id) }
+    func listenName(_ r: Matrix.Raum) -> String {
+        r.titel.isEmpty && !r.gegenueber.isEmpty ? name(von: r.gegenueber, in: r) : r.name
+    }
+    func listenBild(_ r: Matrix.Raum) -> String {
+        if !r.avatar.isEmpty { return r.avatar }
+        let p = r.gegenueber.isEmpty ? r.einlader : r.gegenueber
+        return p.isEmpty ? "" : bild(von: p, in: r)
+    }
 
     /// Profil-/Vorschaubild (angemeldet geladen, im Speicher gemerkt)
     func bild(_ mxc: String, groesse: Int) async -> UIImage? {
@@ -76,12 +122,76 @@ import MorgenKern
         } catch { fehler = error.localizedDescription; return nil }
     }
 
-    func senden(_ text: String, an raum: String) async {
+    private func versuch(_ f: @escaping (Matrix) async throws -> Void) async {
         guard let m = matrix else { return }
-        do { try await m.senden(raum: raum, text: text) } catch { fehler = error.localizedDescription }
+        do { try await f(m) } catch { fehler = error.localizedDescription }
     }
 
-    /// Anpinnen sofort zeigen, dann an den Server (Favorit wie in Element); bei Fehler zurück
+    func senden(_ text: String, an raum: String, antwortAuf: String = "") async {
+        await versuch { try await $0.senden(raum: raum, text: text, antwortAuf: antwortAuf) }
+    }
+    func bearbeiten(_ n: Matrix.Nachricht, text: String, in raum: String) async {
+        await versuch { try await $0.bearbeiten(raum: raum, event: n.id, text: text) }
+    }
+    func loeschen(_ n: Matrix.Nachricht, in raum: String) async {
+        await versuch { try await $0.loeschen(raum: raum, event: n.id) }
+    }
+    /// Reaktion an/aus (eigene gleiche Reaktion wird zurückgenommen)
+    func reagieren(_ emoji: String, auf n: Matrix.Nachricht, in raum: String) async {
+        if let alt = n.reaktionen.first(where: { $0.absender == ich && $0.emoji == emoji }) {
+            await versuch { try await $0.loeschen(raum: raum, event: alt.id) }
+        } else {
+            await versuch { try await $0.reagieren(raum: raum, event: n.id, emoji: emoji) }
+        }
+    }
+    /// „tippt …“ höchstens alle 4 Sekunden senden
+    func tippt(in raum: String, _ an: Bool) {
+        guard let m = matrix, !an || Date().timeIntervalSince(getipptAm) > 4 else { return }
+        getipptAm = an ? Date() : .distantPast
+        Task { await m.tippt(raum: raum, an) }
+    }
+    func anhangSenden(_ d: Data, name: String, typ: String, breite: Int = 0, hoehe: Int = 0, an raum: String) async {
+        await versuch { try await $0.anhangSenden(raum: raum, daten: d, name: name, typ: typ, breite: breite, hoehe: hoehe) }
+    }
+
+    /// Ältere Nachrichten vorne anhängen
+    func aelterLaden(_ raumID: String) async {
+        guard let m = matrix, let r = raeume.first(where: { $0.id == raumID }), !r.vorher.isEmpty else { return }
+        do {
+            let j = try await m.aelter(raum: raumID, von: r.vorher)
+            guard let i = raeume.firstIndex(where: { $0.id == raumID }) else { return }
+            Matrix.aelterEinarbeiten(j, in: &raeume[i])
+        } catch { fehler = error.localizedDescription }
+    }
+
+    func annehmen(_ r: Matrix.Raum) async { await versuch { try await $0.beitreten(raum: r.id) } }
+    func ablehnen(_ r: Matrix.Raum) async {
+        await versuch { try await $0.verlassen(raum: r.id) }
+        raeume.removeAll { $0.id == r.id }
+    }
+
+    func personen(_ text: String) async -> [Matrix.Person] {
+        guard let m = matrix else { return [] }
+        do { return try await m.personen(text) } catch { fehler = error.localizedDescription; return [] }
+    }
+
+    /// Direktchat mit [p] öffnen: vorhandenen nehmen, sonst neu anlegen; liefert die Raum-ID
+    func chat(mit p: Matrix.Person) async -> String? {
+        if let id = (direkt[p.id] ?? []).first(where: { id in raeume.contains { $0.id == id && !$0.einladung } })
+            ?? raeume.first(where: { $0.gegenueber == p.id && !$0.einladung })?.id { return id }
+        guard let m = matrix else { return nil }
+        do {
+            let id = try await m.direktChat(mit: p.id, direkt: direkt)
+            direkt[p.id, default: []].append(id)
+            profile[p.id] = p
+            if !raeume.contains(where: { $0.id == id }) {
+                var r = Matrix.Raum(id: id); r.partner = p.id; r.namen[p.id] = p.name; r.bilder[p.id] = p.bild
+                raeume.insert(r, at: 0)
+            }
+            return id
+        } catch { fehler = error.localizedDescription; return nil }
+    }
+
     func anpinnen(_ r: Matrix.Raum) {
         guard let m = matrix, let i = raeume.firstIndex(where: { $0.id == r.id }) else { return }
         let an = !r.angepinnt
@@ -95,7 +205,7 @@ import MorgenKern
     }
 
     func gelesen(_ r: Matrix.Raum) {
-        guard let m = matrix, let letzte = r.nachrichten.last, r.ungelesen > 0 else { return }
+        guard let m = matrix, let letzte = r.nachrichten.last, r.ungelesen > 0, !r.einladung else { return }
         if let i = raeume.firstIndex(where: { $0.id == r.id }) { raeume[i].ungelesen = 0 }
         Task { await m.gelesen(raum: r.id, event: letzte.id) }
     }
@@ -106,11 +216,30 @@ struct ChatListe: View {
     let kern: Kern
     @State private var chat = ChatModell.shared
     @State private var suche = ""
+    @State private var neu = false
+    @State private var offen: String?
 
     var body: some View {
         List {
             if !chat.fehler.isEmpty { Label(chat.fehler, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-            ForEach(Matrix.suchen(chat.raeume, suche)) { r in
+            let einladungen = chat.raeume.filter(\.einladung)
+            if !einladungen.isEmpty {
+                Section("Einladungen") {
+                    ForEach(einladungen) { r in
+                        HStack(spacing: 12) {
+                            ChatBild(name: chat.listenName(r), mxc: chat.listenBild(r), gross: true)
+                            VStack(alignment: .leading) {
+                                Text(chat.listenName(r)).font(.headline).lineLimit(1)
+                                Text(r.nachrichten.last?.text ?? "Einladung").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer()
+                            Button { Task { await chat.ablehnen(r) } } label: { Image(systemName: "xmark") }.buttonStyle(.bordered).tint(.red)
+                            Button { Task { await chat.annehmen(r) } } label: { Image(systemName: "checkmark") }.buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+            }
+            ForEach(Matrix.suchen(chat.raeume.filter { !$0.einladung }, suche)) { r in
                 NavigationLink { ChatRaum(raumID: r.id, farben: kern.einstellungen.chatFarben ? kern.farbenPersonen : nil) } label: { zeile(r) }
                     .swipeActions(edge: .leading) {
                         Button { chat.anpinnen(r) } label: { Label(r.angepinnt ? "Loslösen" : "Anpinnen", systemImage: r.angepinnt ? "pin.slash.fill" : "pin.fill") }.tint(.orange)
@@ -125,25 +254,105 @@ struct ChatListe: View {
         .animation(.snappy, value: chat.raeume.map(\.id))
         .overlay { if chat.laedt && chat.raeume.isEmpty { ProgressView("Chats laden …") } else if chat.raeume.isEmpty && chat.fehler.isEmpty { ContentUnavailableView("Keine Chats", systemImage: "bubble.left.and.bubble.right") } }
         .navigationTitle("Chat")
+        .navigationDestination(item: $offen) { id in ChatRaum(raumID: id, farben: kern.einstellungen.chatFarben ? kern.farbenPersonen : nil) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { neu = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("Neuer Chat").disabled(!chat.angemeldet)
+            }
+        }
+        .sheet(isPresented: $neu) { NeuerChat { id in neu = false; offen = id } }
         .onAppear { chat.start(kern); Melder.chatGelesen() }
     }
 
     private func zeile(_ r: Matrix.Raum) -> some View {
         HStack(spacing: 12) {
             Circle().fill(r.ungelesen > 0 ? Color.blue : .clear).frame(width: 9, height: 9)
-            ChatBild(name: r.name, mxc: r.bild, gross: true)
+            ChatBild(name: chat.listenName(r), mxc: chat.listenBild(r), gross: true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(r.name).font(.headline).lineLimit(1)
+                    Text(chat.listenName(r)).font(.headline).lineLimit(1)
                     if r.angepinnt { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
                     Spacer()
                     if let l = r.nachrichten.last { Text(ChatRaum.zeitKurz(l.zeit)).font(.subheadline).foregroundStyle(.secondary) }
                 }
-                Text(r.nachrichten.last.map { (r.helden.count > 1 || !r.titel.isEmpty ? r.name(von: $0.absender).split(separator: " ").first.map { "\($0): " } ?? "" : "") + $0.text } ?? "")
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Group {
+                    if !r.tippen.isEmpty { Text("tippt …").italic() }
+                    else { Text(r.nachrichten.last.map { (r.gruppe ? chat.name(von: $0.absender, in: r).split(separator: " ").first.map { "\($0): " } ?? "" : "") + $0.text } ?? "") }
+                }
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Neuer Chat: Kollegium oder Eltern im Verzeichnis des Chat-Servers suchen – wie in IServ „Direktnachricht“ bzw. „Eltern von …“
+struct NeuerChat: View {
+    let geoeffnet: (String) -> Void
+    @State private var chat = ChatModell.shared
+    @State private var eltern = false
+    @State private var suche = ""
+    @State private var treffer: [Matrix.Person] = []
+    @State private var sucht = false
+    @State private var oeffnet: String?
+    @Environment(\.dismiss) private var schliessen
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("Wen", selection: $eltern) {
+                    Text("Kollegium").tag(false)
+                    Text("Eltern").tag(true)
+                }
+                .pickerStyle(.segmented).listRowBackground(Color.clear)
+                if sucht { HStack { Spacer(); ProgressView(); Spacer() } }
+                ForEach(treffer) { p in
+                    Button {
+                        oeffnet = p.id
+                        Task { if let id = await chat.chat(mit: p) { geoeffnet(id) }; oeffnet = nil }
+                    } label: {
+                        HStack(spacing: 12) {
+                            ChatBild(name: p.name, mxc: p.bild, gross: true)
+                            VStack(alignment: .leading) {
+                                Text(p.name).font(.headline).foregroundStyle(.primary)
+                                Text(Matrix.lokal(p.id)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if oeffnet == p.id { ProgressView() }
+                        }
+                    }
+                    .disabled(oeffnet != nil)
+                }
+                if !sucht && treffer.isEmpty && suche.count >= 2 {
+                    Text(eltern ? "Niemand gefunden. Tipp den Namen des Kindes ein – so wie in IServ bei „Eltern von …“." : "Niemand gefunden.")
+                        .foregroundStyle(.secondary)
+                }
+                if !chat.fehler.isEmpty { Label(chat.fehler, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            .searchable(text: $suche, placement: .navigationBarDrawer(displayMode: .always), prompt: eltern ? "Name des Kindes" : "Name oder Kürzel")
+            .navigationTitle("Neuer Chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { schliessen() } } }
+            .task(id: "\(eltern)|\(suche)") { await suchen() }
+        }
+    }
+
+    /// Eltern-Konten heißen in IServ „Eltern von <Kind>“ → in beiden Schreibweisen suchen und Eltern bzw. Kollegium trennen
+    private func suchen() async {
+        let t = suche.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2 else { treffer = []; return }
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return }
+        sucht = true; defer { sucht = false }
+        var alle = await chat.personen(t)
+        if eltern { alle += await chat.personen("Eltern von " + t) }
+        var gesehen = Set<String>()
+        alle = alle.filter { gesehen.insert($0.id).inserted }
+        guard !Task.isCancelled else { return }
+        let istEltern: (Matrix.Person) -> Bool = { $0.name.localizedCaseInsensitiveContains("eltern") || $0.id.localizedCaseInsensitiveContains("eltern") }
+        let passend = alle.filter { eltern ? istEltern($0) : !istEltern($0) }
+        // shortcut: unbekannt, wie IServ Eltern-Konten benennt – findet die Trennung nichts, alle zeigen
+        treffer = passend.isEmpty ? alle : passend
     }
 }
 
@@ -177,7 +386,7 @@ struct MatrixBild: View {
     }
 }
 
-/// Ein Gespräch im Stil von iMessage: eigene Blasen blau rechts, andere grau links, gläserne Eingabeleiste unten
+/// Ein Gespräch im Stil von iMessage: eigene Blasen blau rechts, andere links, Antworten, Tapbacks, gläserne Eingabeleiste unten
 struct ChatRaum: View {
     let raumID: String
     /// Name → #rrggbb (Edupool), nil = graue Blasen
@@ -185,10 +394,19 @@ struct ChatRaum: View {
     @State private var chat = ChatModell.shared
     @State private var vorschau: URL?
     @State private var laedtAnhang: String?
+    @State private var laedtAelter = false
+    @State private var antwort: Matrix.Nachricht?
+    @State private var bearbeite: Matrix.Nachricht?
+    @State private var weg: Matrix.Nachricht?
+    @State private var fotoWahl = false
+    @State private var fotos: [PhotosPickerItem] = []
+    @State private var dateiWahl = false
+    @State private var sendet = false
     @Environment(\.colorScheme) private var schema
     @State private var text = ""
     @FocusState private var tippt: Bool
 
+    static let tapbacks = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
     private var raum: Matrix.Raum? { chat.raeume.first { $0.id == raumID } }
 
     var body: some View {
@@ -196,6 +414,13 @@ struct ChatRaum: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     if let r = raum {
+                        if !r.vorher.isEmpty && !r.einladung {
+                            Button { Task { await aelter() } } label: {
+                                if laedtAelter { ProgressView() } else { Label("Ältere Nachrichten", systemImage: "arrow.up.circle") }
+                            }
+                            .font(.footnote).padding(.vertical, 10)
+                            .onAppear { if r.nachrichten.count < 15 { Task { await aelter() } } }
+                        }
                         let l = r.nachrichten
                         ForEach(Array(l.enumerated()), id: \.element.id) { i, n in
                             let vorher = i > 0 ? l[i - 1] : nil, nachher = i + 1 < l.count ? l[i + 1] : nil
@@ -204,9 +429,21 @@ struct ChatRaum: View {
                             }
                             blase(n, raum: r, ersteVon: vorher?.absender != n.absender, letzteVon: nachher?.absender != n.absender).id(n.id)
                         }
+                        if !r.tippen.isEmpty {
+                            HStack {
+                                Text(r.tippen.map { chat.name(von: $0, in: r).split(separator: " ").first.map(String.init) ?? "" }.joined(separator: ", ") + " tippt …")
+                                    .font(.footnote).italic().foregroundStyle(.secondary)
+                                    .padding(.horizontal, 13).padding(.vertical, 7)
+                                    .background(Color(.systemGray6), in: Capsule())
+                                Spacer()
+                            }
+                            .padding(.top, 6).id("tippen")
+                            .transition(.opacity)
+                        }
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 8)
+                .animation(.snappy, value: raum?.tippen ?? [])
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -215,37 +452,114 @@ struct ChatRaum: View {
                 if let r = raum { chat.gelesen(r) }
             }
         }
-        .safeAreaInset(edge: .bottom) { eingabe }
-        .navigationTitle(raum?.name ?? "Chat")
+        .safeAreaInset(edge: .bottom) { if raum?.einladung == true { einladung } else { eingabe } }
+        .navigationTitle(raum.map(chat.listenName) ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let r = raum {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        ChatBild(name: chat.listenName(r), mxc: chat.listenBild(r))
+                        Text(chat.listenName(r)).font(.headline).lineLimit(1)
+                    }
+                }
+            }
+        }
         .onAppear { if let r = raum { chat.gelesen(r) } }
         .quickLookPreview($vorschau)
+        .photosPicker(isPresented: $fotoWahl, selection: $fotos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .onChange(of: fotos) { _, neu in guard !neu.isEmpty else { return }; let l = neu; fotos = []; Task { await fotosSenden(l) } }
+        .fileImporter(isPresented: $dateiWahl, allowedContentTypes: [.item], allowsMultipleSelection: true) { e in
+            if case .success(let urls) = e { Task { await dateienSenden(urls) } }
+        }
+        .confirmationDialog("Nachricht für alle löschen?", isPresented: Binding(get: { weg != nil }, set: { if !$0 { weg = nil } }), titleVisibility: .visible) {
+            Button("Löschen", role: .destructive) { if let n = weg { Task { await chat.loeschen(n, in: raumID) } }; weg = nil }
+        }
+    }
+
+    private func aelter() async {
+        guard !laedtAelter else { return }
+        laedtAelter = true
+        await chat.aelterLaden(raumID)
+        laedtAelter = false
     }
 
     private func blase(_ n: Matrix.Nachricht, raum r: Matrix.Raum, ersteVon: Bool, letzteVon: Bool) -> some View {
         let eigen = n.absender == chat.ich
-        let gruppe = r.helden.count > 1 || !r.titel.isEmpty
-        let name = r.name(von: n.absender)
+        let gruppe = r.gruppe
+        let name = chat.name(von: n.absender, in: r)
         let farbe = eigen ? nil : farben.flatMap { Aufgaben.farbe(fuer: name, in: $0) }.map(FarbWahl.farbe)
         let hinten: AnyShapeStyle = eigen ? AnyShapeStyle(Color.blue.gradient) : farbe.map { AnyShapeStyle($0.opacity(schema == .dark ? 0.5 : 1)) } ?? AnyShapeStyle(Color(.systemGray5))
         return HStack(alignment: .bottom, spacing: 6) {
             if eigen { Spacer(minLength: 60) }
-            else if gruppe { ChatBild(name: name, mxc: r.bilder[n.absender] ?? "", farbe: farbe).opacity(letzteVon ? 1 : 0) }
+            else if gruppe { ChatBild(name: name, mxc: chat.bild(von: n.absender, in: r), farbe: farbe).opacity(letzteVon ? 1 : 0) }
             VStack(alignment: eigen ? .trailing : .leading, spacing: 2) {
                 if gruppe && !eigen && ersteVon { Text(name).font(.caption).foregroundStyle(.secondary).padding(.leading, 12) }
-                if let a = n.anhang { anhang(a, eigen: eigen, hinten: hinten) }
-                if n.anhang == nil || !(n.anhang?.beschriftung.isEmpty ?? true) {
-                    Text(n.text)
-                        .italic(n.verschluesselt)
-                        .foregroundStyle(eigen ? Color.white : Color.primary)
-                        .padding(.horizontal, 13).padding(.vertical, 8)
-                        .background(hinten, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .textSelection(.enabled)
+                if !n.antwortAuf.isEmpty { zitat(n.antwortAuf, in: r, eigen: eigen) }
+                Group {
+                    if let a = n.anhang { anhang(a, eigen: eigen, hinten: hinten) }
+                    if n.anhang == nil || !(n.anhang?.beschriftung.isEmpty ?? true) {
+                        Text(n.text)
+                            .italic(n.verschluesselt)
+                            .foregroundStyle(eigen ? Color.white : Color.primary)
+                            .padding(.horizontal, 13).padding(.vertical, 8)
+                            .background(hinten, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    }
                 }
+                .contextMenu { menue(n, eigen: eigen) }
+                if !n.reaktionen.isEmpty { reaktionen(n, eigen: eigen) }
+                if n.bearbeitet { Text("Bearbeitet").font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 8) }
             }
             if !eigen { Spacer(minLength: 60) }
         }
         .padding(.top, ersteVon ? 6 : 0)
+    }
+
+    @ViewBuilder private func menue(_ n: Matrix.Nachricht, eigen: Bool) -> some View {
+        ControlGroup {
+            ForEach(Self.tapbacks.prefix(4), id: \.self) { e in Button(e) { Task { await chat.reagieren(e, auf: n, in: raumID) } } }
+        }
+        Menu("Weitere Reaktionen") {
+            ForEach(Self.tapbacks.dropFirst(4), id: \.self) { e in Button(e) { Task { await chat.reagieren(e, auf: n, in: raumID) } } }
+        }
+        Button { antwort = n; bearbeite = nil; tippt = true } label: { Label("Antworten", systemImage: "arrowshape.turn.up.left") }
+        if n.anhang == nil { Button { UIPasteboard.general.string = n.text } label: { Label("Kopieren", systemImage: "doc.on.doc") } }
+        if eigen && n.anhang == nil && !n.verschluesselt {
+            Button { bearbeite = n; antwort = nil; text = n.text; tippt = true } label: { Label("Bearbeiten", systemImage: "pencil") }
+        }
+        if eigen { Button(role: .destructive) { weg = n } label: { Label("Löschen", systemImage: "trash") } }
+    }
+
+    /// Zitierte Nachricht über der Antwort (Tippen springt nicht – kurz und lesbar)
+    private func zitat(_ id: String, in r: Matrix.Raum, eigen: Bool) -> some View {
+        let z = r.nachrichten.first { $0.id == id }
+        return HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Color.secondary.opacity(0.6)).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(z.map { chat.name(von: $0.absender, in: r) } ?? "Antwort").font(.caption2.weight(.semibold))
+                Text(z?.text ?? "Ältere Nachricht").font(.caption).lineLimit(2)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func reaktionen(_ n: Matrix.Nachricht, eigen: Bool) -> some View {
+        HStack(spacing: 4) {
+            ForEach(n.reaktionenGruppiert, id: \.emoji) { g in
+                let meine = g.wer.contains(chat.ich)
+                Button { Task { await chat.reagieren(g.emoji, auf: n, in: raumID) } } label: {
+                    Text(g.wer.count > 1 ? "\(g.emoji) \(g.wer.count)" : g.emoji).font(.footnote)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(meine ? Color.blue.opacity(0.25) : Color(.systemGray6), in: Capsule())
+                        .overlay(Capsule().strokeBorder(meine ? Color.blue : .clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, -4)
     }
 
     /// Foto/Video als Bild in der Blase, Dateien und Sprachnachrichten als Zeile – Tippen öffnet die Vorschau (teilen, sichern)
@@ -275,24 +589,96 @@ struct ChatRaum: View {
         .overlay { if laedtAnhang == a.mxc { ProgressView() } }
     }
 
+    private var einladung: some View {
+        HStack(spacing: 12) {
+            Button(role: .destructive) { Task { await chat.ablehnen(raum!) } } label: { Text("Ablehnen").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+            Button { Task { await chat.annehmen(raum!) } } label: { Text("Annehmen").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        }
+        .controlSize(.large)
+        .padding(12)
+        .glas(24)
+        .padding(.horizontal, 12).padding(.bottom, 8)
+    }
+
     private var eingabe: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(raum?.verschluesselt == true ? "Verschlüsselter Chat – nur in Element" : "Nachricht", text: $text, axis: .vertical)
-                .lineLimit(1...5).focused($tippt)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .glas(20)
-                .disabled(raum?.verschluesselt == true)
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button {
-                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines); text = ""
-                    Task { await chat.senden(t, an: raumID) }
-                } label: { Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 36, height: 36) }
-                .glasKnopf(.blue, 18)
-                .transition(.scale.combined(with: .opacity))
+        VStack(spacing: 6) {
+            if let n = antwort ?? bearbeite, let r = raum {
+                HStack(spacing: 8) {
+                    Image(systemName: bearbeite != nil ? "pencil" : "arrowshape.turn.up.left").foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(bearbeite != nil ? "Bearbeiten" : "Antwort an \(chat.name(von: n.absender, in: r))").font(.caption.weight(.semibold))
+                        Text(n.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { if bearbeite != nil { text = "" }; antwort = nil; bearbeite = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .glas(16)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                let gesperrt = raum?.verschluesselt == true
+                Menu {
+                    Button { fotoWahl = true } label: { Label("Fotos & Videos", systemImage: "photo.on.rectangle") }
+                    Button { dateiWahl = true } label: { Label("Datei", systemImage: "doc") }
+                } label: {
+                    Group { if sendet { ProgressView() } else { Image(systemName: "plus").font(.body.weight(.semibold)) } }
+                        .frame(width: 36, height: 36)
+                }
+                .glas(18)
+                .disabled(gesperrt || sendet)
+                TextField(gesperrt ? "Verschlüsselter Chat – nur in Element" : "Nachricht", text: $text, axis: .vertical)
+                    .lineLimit(1...5).focused($tippt)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .glas(20)
+                    .disabled(gesperrt)
+                    .onChange(of: text) { _, t in chat.tippt(in: raumID, !t.isEmpty) }
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button { abschicken() } label: {
+                        Image(systemName: bearbeite != nil ? "checkmark" : "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white).frame(width: 36, height: 36)
+                    }
+                    .glasKnopf(.blue, 18)
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
         }
         .animation(.snappy, value: text.isEmpty)
+        .animation(.snappy, value: (antwort ?? bearbeite)?.id)
         .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private func abschicken() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines); text = ""
+        let a = antwort, b = bearbeite
+        antwort = nil; bearbeite = nil
+        chat.tippt(in: raumID, false)
+        Task {
+            if let b { await chat.bearbeiten(b, text: t, in: raumID) } else { await chat.senden(t, an: raumID, antwortAuf: a?.id ?? "") }
+        }
+    }
+
+    /// Fotos als JPEG (HEIC kann nicht jeder öffnen), Videos wie sie sind
+    private func fotosSenden(_ l: [PhotosPickerItem]) async {
+        sendet = true; defer { sendet = false }
+        for (i, f) in l.enumerated() {
+            guard let d = try? await f.loadTransferable(type: Data.self) else { continue }
+            if let b = UIImage(data: d), let jpg = b.jpegData(compressionQuality: 0.85) {
+                await chat.anhangSenden(jpg, name: "Foto-\(i + 1).jpg", typ: "image/jpeg", breite: Int(b.size.width * b.scale), hoehe: Int(b.size.height * b.scale), an: raumID)
+            } else {
+                let typ = f.supportedContentTypes.first { $0.conforms(to: .movie) } ?? .mpeg4Movie
+                await chat.anhangSenden(d, name: "Video-\(i + 1).\(typ.preferredFilenameExtension ?? "mp4")", typ: typ.preferredMIMEType ?? "video/mp4", an: raumID)
+            }
+        }
+    }
+
+    private func dateienSenden(_ urls: [URL]) async {
+        sendet = true; defer { sendet = false }
+        for u in urls {
+            let zugriff = u.startAccessingSecurityScopedResource()
+            defer { if zugriff { u.stopAccessingSecurityScopedResource() } }
+            guard let d = try? Data(contentsOf: u) else { continue }
+            let typ = UTType(filenameExtension: u.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            await chat.anhangSenden(d, name: u.lastPathComponent, typ: typ, an: raumID)
+        }
     }
 
     static func zeitKurz(_ d: Date) -> String {

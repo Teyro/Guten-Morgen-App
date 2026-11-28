@@ -18,7 +18,7 @@ APP=build/ipa/Payload/GutenMorgen.app
 codesign -f -s - --entitlements ressourcen/Widget.entitlements "$APP/PlugIns/GutenMorgenWidget.appex"
 codesign -f -s - --entitlements ressourcen/App.entitlements "$APP"
 plutil -p "$APP/Info.plist" | grep -A4 CFBundleIcons || { echo "FEHLER: kein App-Symbol"; exit 1; }
-mkdir -p bilder-ci && cp ressourcen/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png bilder-ci/
+mkdir -p bilder-ci && cp ressourcen/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png ressourcen/Assets.xcassets/GutenMorgenIcon.appiconset/GutenMorgen-1024.png bilder-ci/
 (cd build/ipa && zip -qry "../GutenMorgen-iOS-$VERSION.ipa" Payload)
 
 # Zweite IPA mit Apple-Watch-App (eigene Datei – falls das Neu-Signieren mit der Uhr Probleme macht, bleibt die erste)

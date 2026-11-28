@@ -91,6 +91,10 @@ final class Kern {
                 ("Untis", untisFehler.hasPrefix("Übergangslösung") ? "" : untisFehler), ("Post", e.post && !Marke.schule ? postFehler : "")].filter { !$0.1.isEmpty }
     }
     var obstTage: Set<String> = []
+    /// Fußball-Kalender: ISO-Tag → Titel (leer = Aushang)
+    var fussballTage: [String: [String]] = [:]
+    /// Pausenbelegung der Fußballplätze am Schultag
+    var fussballHeute: [FussballPlan.Belegung] { FussballPlan.tag(schulTag, kalender: fussballTage[Zeit.iso(schulTag)]) }
     var schulTermine: [SchulKalender.Termin] = []
     /// Fahrzeit zur Schule für einen Schultag (Apple Karten), gemerkt bis zum nächsten Laden
     var fahrt: (tag: Date, minuten: Int)?
@@ -388,6 +392,7 @@ final class Kern {
         async let s: TimeInterval? = e.gesundheit ? await Gesundheit.schlafLetzteNacht() : nil
         async let o: Set<String>? = e.obstBereit ? try? await SchulKalender.laden(e.obstKalender) : nil
         async let st: [SchulKalender.Termin]? = !e.schulKalender.isEmpty ? try? await SchulKalender.termineLaden(e.schulKalender) : nil
+        async let fb: String? = !e.fussballKalender.isEmpty ? try? await SchulKalender.rohtext(e.fussballKalender) : nil
         switch await v {
         case .success(let p)?: vertretung = p; vertretungFehler = ""; statistik.merken(p)
         case .failure(let f)?: vertretungFehler = (f as? URLError)?.code == .userAuthenticationRequired ? "Freigabe-Passwort fehlt oder stimmt nicht" : "Vertretungsplan nicht erreichbar"
@@ -403,6 +408,7 @@ final class Kern {
         }
         if let tage = await o { obstTage = tage } else if !e.obstBereit { obstTage = [] }
         if let t = await st { schulTermine = t } else if e.schulKalender.isEmpty { schulTermine = [] }
+        if let ics = await fb { fussballTage = FussballPlan.kalender(ics, ab: Zeit.kalender.date(byAdding: .day, value: -7, to: Date()) ?? Date()) } else if e.fussballKalender.isEmpty { fussballTage = [:] }
         schlaf = await s
         if e.schulOrt != nil || e.zuhauseOrt != nil { _ = await ortung.einmal() }
         unterwegs = e.unterwegs(hier: ortung.ort)

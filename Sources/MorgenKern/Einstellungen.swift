@@ -166,6 +166,11 @@ public struct MorgenEinstellungen: Codable, Hashable, Sendable {
     /// Unterwegs (nicht zu Hause, z. B. bei Verwandten): bei „Gute Nacht“ diese Aktionen statt der normalen, keine Morgenroutine
     public var unterwegsAn = false
     public var unterwegsAktionen: [HAAktion] = []
+    /// Fußball-Kalender der Schule (ICS); leer = Aushang
+    public var fussballKalender = ""
+    /// Experimentell: Flurfunk-Chat für den Vertretungsplan auswerten; [flurfunkRaum] = Name des Raums
+    public var flurfunk = false
+    public var flurfunkRaum = "Flurfunk"
     /// Ab dieser Entfernung von „Zuhause“ gilt man als unterwegs (Meter)
     public var zuhauseRadius = 1500
 
@@ -178,7 +183,7 @@ public struct MorgenEinstellungen: Codable, Hashable, Sendable {
              iservServer, iservBenutzer, iservHosts, abwesenheiten, abwesendKlassen, abwesendAus, nextcloudServer, nextcloudBenutzer, ichName, sichtschutz, abwesendQuelle, stoerungen, erledigteZeigen, stoerungQuelle, aufgaben, aufgabenFarbe,
              mitteilungen, vertretungMelden, vertretungDa, vertretungDringend, mitnehmen, schulKalender, gehaltErinnern, gehaltTag, gehaltAuto, kachelReihenfolge, kachelAus, nachtlampe, nachtlampeHelligkeit, nachtGeschichte, nachtGeschichteKurzbefehl, schulOrt, zuhauseOrt,
              schulzeiten, unterricht, aufsichtErinnern, schulAktivitaet, fahrt, fahrtArt, fertig, puffer, glaetteFrueher, routine,
-             untisAn, untisLink, untisSchule, untisBenutzer, untisUebernehmen, unterwegsAn, unterwegsAktionen, zuhauseRadius, chatMelden, chatZusammenfassung, chatFarben, eigeneFarben
+             untisAn, untisLink, untisSchule, untisBenutzer, untisUebernehmen, unterwegsAn, unterwegsAktionen, zuhauseRadius, chatMelden, chatZusammenfassung, chatFarben, eigeneFarben, fussballKalender, flurfunk, flurfunkRaum
     }
 
     /// Ältere/fehlende Felder → Standard
@@ -223,6 +228,7 @@ public struct MorgenEinstellungen: Codable, Hashable, Sendable {
         unterwegsAktionen = w(.unterwegsAktionen, s.unterwegsAktionen); zuhauseRadius = w(.zuhauseRadius, s.zuhauseRadius)
         chatMelden = w(.chatMelden, s.chatMelden); chatZusammenfassung = w(.chatZusammenfassung, s.chatZusammenfassung)
         chatFarben = w(.chatFarben, s.chatFarben); eigeneFarben = w(.eigeneFarben, s.eigeneFarben)
+        fussballKalender = w(.fussballKalender, s.fussballKalender); flurfunk = w(.flurfunk, s.flurfunk); flurfunkRaum = w(.flurfunkRaum, s.flurfunkRaum)
     }
 
     /// Unterwegs? (nur mit Schalter und gespeichertem Zuhause; ohne Standort: nein)

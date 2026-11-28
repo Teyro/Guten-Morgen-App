@@ -1,8 +1,8 @@
 import Foundation
 
 /// Chat über den Matrix-Server der Schule (IServ-Messenger, Element): Anmeldung mit den IServ-Zugangsdaten,
-/// Räume mit Nachrichten über /sync, Antworten als Text.
-/// shortcut: keine Ende-zu-Ende-Verschlüsselung, keine Einladungen, kein Nachladen älterer Nachrichten – nachrüsten, wenn die Schule E2EE erzwingt.
+/// Räume mit Nachrichten über /sync, Antworten, Reaktionen, Bearbeiten/Löschen, Anhänge, Einladungen und neue Direktchats.
+/// shortcut: keine Ende-zu-Ende-Verschlüsselung – nachrüsten, wenn die Schule E2EE erzwingt.
 public struct Matrix: Sendable {
     public static let server = "https://s5586.schuldock.de"
     public var token: String
@@ -19,6 +19,38 @@ public struct Matrix: Sendable {
         public var verschluesselt = false
         /// Bild, Video, Audio oder Datei (dann ist [text] nur Beschriftung bzw. „📷 Foto“)
         public var anhang: Anhang?
+        /// Antwort auf diese Nachricht (Event-ID), leer = keine Antwort
+        public var antwortAuf = ""
+        public var bearbeitet = false
+        public var reaktionen: [Reaktion] = []
+
+        /// Emoji → Absender, in der Reihenfolge des ersten Auftretens
+        public var reaktionenGruppiert: [ReaktionGruppe] {
+            var r: [ReaktionGruppe] = []
+            for x in reaktionen {
+                if let i = r.firstIndex(where: { $0.emoji == x.emoji }) { r[i].wer.append(x.absender) } else { r.append(ReaktionGruppe(emoji: x.emoji, wer: [x.absender])) }
+            }
+            return r
+        }
+    }
+
+    public struct ReaktionGruppe: Hashable, Sendable {
+        public var emoji: String
+        public var wer: [String]
+    }
+
+    public struct Reaktion: Hashable, Sendable {
+        public var id: String
+        public var absender: String
+        public var emoji: String
+    }
+
+    /// Jemand aus dem Verzeichnis des Chat-Servers (Kollegium, Eltern)
+    public struct Person: Hashable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        public var bild = ""
+        public init(id: String, name: String, bild: String = "") { self.id = id; self.name = name; self.bild = bild }
     }
 
     public struct Anhang: Hashable, Sendable {
@@ -31,6 +63,9 @@ public struct Matrix: Sendable {
         public var breite = 0, hoehe = 0
         /// Vorschaubild (bei Videos)
         public var vorschau = ""
+        public init(art: Art, mxc: String, name: String, beschriftung: String = "", breite: Int = 0, hoehe: Int = 0, vorschau: String = "") {
+            self.art = art; self.mxc = mxc; self.name = name; self.beschriftung = beschriftung; self.breite = breite; self.hoehe = hoehe; self.vorschau = vorschau
+        }
     }
 
     public struct Raum: Hashable, Identifiable, Sendable {
@@ -48,14 +83,30 @@ public struct Matrix: Sendable {
         /// Matrix-ID → Profilbild (mxc://…); [avatar] = Bild des Raums
         public var bilder: [String: String] = [:]
         public var avatar = ""
+        /// Einladung, noch nicht angenommen ([einlader] = wer einlädt)
+        public var einladung = false
+        public var einlader = ""
+        /// Direktchat mit dieser Person (aus „m.direct“, wie Element)
+        public var partner = ""
+        /// Merkzeichen für ältere Nachrichten (leer = Anfang erreicht oder unbekannt)
+        public var vorher = ""
+        /// wer gerade tippt (ohne mich)
+        public var tippen: [String] = []
+
+        public init(id: String) { self.id = id }
+
+        /// die andere Person im Direktchat (sonst leer)
+        public var gegenueber: String { !partner.isEmpty ? partner : helden.count == 1 ? helden[0] : "" }
+        public var gruppe: Bool { gegenueber.isEmpty && (helden.count > 1 || !titel.isEmpty) }
 
         /// Bild für die Liste: Raumbild, im Direktchat das der anderen Person
-        public var bild: String { avatar.isEmpty && helden.count == 1 ? bilder[helden[0]] ?? "" : avatar }
+        public var bild: String { avatar.isEmpty && !gegenueber.isEmpty ? bilder[gegenueber] ?? "" : avatar }
 
         public var name: String {
             if !titel.isEmpty { return titel }
+            if !gegenueber.isEmpty { return name(von: gegenueber) }
             let h = helden.map { namen[$0] ?? Matrix.lokal($0) }
-            return h.isEmpty ? "Chat" : h.joined(separator: ", ")
+            return h.isEmpty ? (einlader.isEmpty ? "Chat" : name(von: einlader)) : h.joined(separator: ", ")
         }
         public func name(von id: String) -> String { namen[id] ?? Matrix.lokal(id) }
         public var letzte: Date { nachrichten.last?.zeit ?? .distantPast }
@@ -119,10 +170,95 @@ public struct Matrix: Sendable {
         return try await Self.anfrage("/_matrix/client/v3/sync?" + q, token: token, frist: TimeInterval(warten / 1000 + 30))
     }
 
-    public func senden(raum: String, text: String) async throws {
-        let txn = "dm\(Int(Date().timeIntervalSince1970 * 1000))"
-        _ = try await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/send/m.room.message/\(txn)", methode: "PUT", token: token,
-                                   koerper: ["msgtype": "m.text", "body": text])
+    static func txn() -> String { "dm\(Int(Date().timeIntervalSince1970 * 1000))\(Int.random(in: 100...999))" }
+
+    func schicken(_ raum: String, _ typ: String, _ inhalt: [String: Any]) async throws {
+        _ = try await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/send/\(typ)/\(Self.txn())", methode: "PUT", token: token, koerper: inhalt)
+    }
+
+    /// Text senden; [antwortAuf] = Event-ID der Nachricht, auf die geantwortet wird
+    public func senden(raum: String, text: String, antwortAuf: String = "") async throws {
+        var c: [String: Any] = ["msgtype": "m.text", "body": text]
+        if !antwortAuf.isEmpty { c["m.relates_to"] = ["m.in_reply_to": ["event_id": antwortAuf]] }
+        try await schicken(raum, "m.room.message", c)
+    }
+
+    /// Eigene Nachricht ändern (wie „Bearbeiten“ in Element)
+    public func bearbeiten(raum: String, event: String, text: String) async throws {
+        try await schicken(raum, "m.room.message", ["msgtype": "m.text", "body": "* " + text,
+            "m.new_content": ["msgtype": "m.text", "body": text], "m.relates_to": ["rel_type": "m.replace", "event_id": event]])
+    }
+
+    /// Nachricht oder Reaktion löschen (Redaction)
+    public func loeschen(raum: String, event: String) async throws {
+        _ = try await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/redact/\(Self.pfad(event))/\(Self.txn())", methode: "PUT", token: token, koerper: [:])
+    }
+
+    public func reagieren(raum: String, event: String, emoji: String) async throws {
+        try await schicken(raum, "m.reaction", ["m.relates_to": ["rel_type": "m.annotation", "event_id": event, "key": emoji]])
+    }
+
+    /// „tippt …“ bei den anderen anzeigen
+    public func tippt(raum: String, _ an: Bool) async {
+        _ = try? await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/typing/\(Self.pfad(ich))", methode: "PUT", token: token,
+                                    koerper: an ? ["typing": true, "timeout": 8000] : ["typing": false])
+    }
+
+    /// Datei hochladen → mxc://…
+    public func hochladen(_ daten: Data, name: String, typ: String) async throws -> String {
+        var r = URLRequest(url: URL(string: Self.server + "/_matrix/media/v3/upload?filename=" + Self.pfad(name))!, timeoutInterval: 120)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        r.setValue(typ, forHTTPHeaderField: "Content-Type")
+        let (d, a) = try await URLSession.shared.upload(for: r, from: daten)
+        let s = (a as? HTTPURLResponse)?.statusCode ?? 0
+        let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(s), let u = j["content_uri"] as? String else { throw Fehler.server(s, j["error"] as? String ?? "") }
+        return u
+    }
+
+    /// Foto/Video/Datei senden (erst hochladen, dann als Nachricht)
+    public func anhangSenden(raum: String, daten: Data, name: String, typ: String, breite: Int = 0, hoehe: Int = 0) async throws {
+        let mxc = try await hochladen(daten, name: name, typ: typ)
+        let art = typ.hasPrefix("image/") ? "m.image" : typ.hasPrefix("video/") ? "m.video" : typ.hasPrefix("audio/") ? "m.audio" : "m.file"
+        var info: [String: Any] = ["mimetype": typ, "size": daten.count]
+        if breite > 0 { info["w"] = breite; info["h"] = hoehe }
+        try await schicken(raum, "m.room.message", ["msgtype": art, "body": name, "url": mxc, "info": info])
+    }
+
+    /// Ältere Nachrichten eines Raums (rückwärts ab [von])
+    public func aelter(raum: String, von: String, anzahl: Int = 40) async throws -> [String: Any] {
+        let f = #"{"lazy_load_members":true}"#.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        return try await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/messages?dir=b&limit=\(anzahl)&filter=\(f)" + (von.isEmpty ? "" : "&from=" + Self.pfad(von)), token: token)
+    }
+
+    /// Einladung annehmen / ablehnen (bzw. Raum verlassen)
+    public func beitreten(raum: String) async throws { _ = try await Self.anfrage("/_matrix/client/v3/join/\(Self.pfad(raum))", methode: "POST", token: token, koerper: [:]) }
+    public func verlassen(raum: String) async throws { _ = try await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/leave", methode: "POST", token: token, koerper: [:]) }
+
+    /// Personen im Verzeichnis des Chat-Servers suchen (Name oder Benutzername)
+    public func personen(_ text: String) async throws -> [Person] {
+        let j = try await Self.anfrage("/_matrix/client/v3/user_directory/search", methode: "POST", token: token, koerper: ["search_term": text, "limit": 50])
+        return (j["results"] as? [[String: Any]] ?? []).compactMap { p in
+            guard let id = p["user_id"] as? String, id != ich else { return nil }
+            return Person(id: id, name: p["display_name"] as? String ?? Matrix.lokal(id), bild: p["avatar_url"] as? String ?? "")
+        }
+    }
+
+    /// Profil (Anzeigename, Bild) – wenn der Raum es nicht mitliefert
+    public func profil(_ id: String) async -> Person? {
+        guard let j = try? await Self.anfrage("/_matrix/client/v3/profile/\(Self.pfad(id))", token: token) else { return nil }
+        return Person(id: id, name: j["displayname"] as? String ?? Matrix.lokal(id), bild: j["avatar_url"] as? String ?? "")
+    }
+
+    /// Neuen Direktchat anlegen und (wie Element) in „m.direct“ eintragen; [direkt] = bisherige Liste
+    public func direktChat(mit id: String, direkt: [String: [String]]) async throws -> String {
+        let j = try await Self.anfrage("/_matrix/client/v3/createRoom", methode: "POST", token: token,
+                                       koerper: ["is_direct": true, "invite": [id], "preset": "trusted_private_chat"])
+        guard let raum = j["room_id"] as? String else { throw Fehler.server(0, "Kein Raum") }
+        var d = direkt; d[id, default: []].append(raum)
+        _ = try? await Self.anfrage("/_matrix/client/v3/user/\(Self.pfad(ich))/account_data/m.direct", methode: "PUT", token: token, koerper: d)
+        return raum
     }
 
     /// Gelesen bis [event] (Lesebestätigung + Marker)
@@ -202,47 +338,123 @@ public struct Matrix: Sendable {
         return r.filter { $0.name.localizedCaseInsensitiveContains(t) || $0.nachrichten.contains { $0.text.localizedCaseInsensitiveContains(t) } }
     }
 
-    /// Antwort von /sync in die bekannten Räume einarbeiten; liefert die Räume (neueste zuerst) und das Merkzeichen für den nächsten Abruf
-    public static func einarbeiten(_ j: [String: Any], in alt: [Raum]) -> (raeume: [Raum], weiter: String) {
+    /// „m.direct“ aus einem /sync (Person → Direktchats), nil = nicht dabei
+    public static func direkt(_ j: [String: Any]) -> [String: [String]]? {
+        let e = ((j["account_data"] as? [String: Any])?["events"] as? [[String: Any]] ?? []).last { $0["type"] as? String == "m.direct" }
+        return e.map { ($0["content"] as? [String: Any] ?? [:]).compactMapValues { $0 as? [String] } }
+    }
+
+    /// Antwort von /sync in die bekannten Räume einarbeiten; liefert die Räume (neueste zuerst) und das Merkzeichen für den nächsten Abruf.
+    /// [direkt] = Direktchats aus „m.direct“ (Person → Räume)
+    public static func einarbeiten(_ j: [String: Any], in alt: [Raum], ich: String = "", direkt: [String: [String]] = [:]) -> (raeume: [Raum], weiter: String) {
         var raeume = Dictionary(alt.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let rooms = j["rooms"] as? [String: Any] ?? [:]
         for id in (rooms["leave"] as? [String: Any] ?? [:]).keys { raeume[id] = nil }
+        // Einladungen: nur „gestrippter“ Zustand (Name, wer einlädt)
+        for (id, wert) in rooms["invite"] as? [String: Any] ?? [:] {
+            var raum = raeume[id] ?? Raum(id: id)
+            raum.einladung = true
+            for e in ((wert as? [String: Any])?["invite_state"] as? [String: Any])?["events"] as? [[String: Any]] ?? [] {
+                ereignis(e, in: &raum)
+                if e["type"] as? String == "m.room.member", e["state_key"] as? String == ich, let s = e["sender"] as? String { raum.einlader = s }
+            }
+            if raum.nachrichten.isEmpty {
+                let wer = raum.einlader.isEmpty ? "Jemand" : raum.name(von: raum.einlader)
+                raum.nachrichten = [Nachricht(id: "einladung-" + id, absender: raum.einlader, text: "\(wer) lädt dich in den Chat ein", zeit: Date())]
+            }
+            raeume[id] = raum
+        }
         for (id, wert) in rooms["join"] as? [String: Any] ?? [:] {
             guard let r = wert as? [String: Any] else { continue }
             var raum = raeume[id] ?? Raum(id: id)
+            if raum.einladung { raum.einladung = false; raum.nachrichten = [] }
             let tl = r["timeline"] as? [String: Any] ?? [:]
-            if tl["limited"] as? Bool == true { raum.nachrichten = [] } // Lücke: nur das Neue zeigen
-            let ereignisse = ((r["state"] as? [String: Any])?["events"] as? [[String: Any]] ?? []) + (tl["events"] as? [[String: Any]] ?? [])
-            for e in ereignisse {
-                let typ = e["type"] as? String ?? "", inhalt = e["content"] as? [String: Any] ?? [:]
-                switch typ {
-                case "m.room.name": raum.titel = inhalt["name"] as? String ?? ""
-                case "m.room.encryption": raum.verschluesselt = true
-                case "m.room.avatar": raum.avatar = inhalt["url"] as? String ?? ""
-                case "m.room.member":
-                    if let k = e["state_key"] as? String {
-                        if let n = inhalt["displayname"] as? String, !n.isEmpty { raum.namen[k] = n }
-                        if let a = inhalt["avatar_url"] as? String { raum.bilder[k] = a }
-                    }
-                case "m.room.message", "m.room.encrypted":
-                    guard let eid = e["event_id"] as? String, !raum.nachrichten.contains(where: { $0.id == eid }) else { continue }
-                    let enc = typ == "m.room.encrypted"
-                    let anhang = enc ? nil : anhang(inhalt)
-                    let text = enc ? "🔒 Verschlüsselte Nachricht – nur in Element/IServ lesbar" : anhang.map(anhangText) ?? (inhalt["body"] as? String ?? "")
-                    guard !text.isEmpty else { continue } // gelöscht
-                    let ms = (e["origin_server_ts"] as? NSNumber)?.doubleValue ?? 0
-                    raum.nachrichten.append(Nachricht(id: eid, absender: e["sender"] as? String ?? "", text: text, zeit: Date(timeIntervalSince1970: ms / 1000), verschluesselt: enc, anhang: anhang))
-                default: break
-                }
+            if tl["limited"] as? Bool == true || raum.vorher.isEmpty { raum.vorher = tl["prev_batch"] as? String ?? raum.vorher }
+            if tl["limited"] as? Bool == true { raum.nachrichten = [] } // Lücke: nur das Neue zeigen (Älteres per Nachladen)
+            for e in ((r["state"] as? [String: Any])?["events"] as? [[String: Any]] ?? []) + (tl["events"] as? [[String: Any]] ?? []) {
+                ereignis(e, in: &raum)
             }
             for e in (r["account_data"] as? [String: Any])?["events"] as? [[String: Any]] ?? [] where e["type"] as? String == "m.tag" {
                 raum.angepinnt = ((e["content"] as? [String: Any])?["tags"] as? [String: Any])?["m.favourite"] != nil
             }
+            for e in (r["ephemeral"] as? [String: Any])?["events"] as? [[String: Any]] ?? [] where e["type"] as? String == "m.typing" {
+                raum.tippen = ((e["content"] as? [String: Any])?["user_ids"] as? [String] ?? []).filter { $0 != ich }
+            }
             if let h = (r["summary"] as? [String: Any])?["m.heroes"] as? [String] { raum.helden = h }
             if let u = (r["unread_notifications"] as? [String: Any])?["notification_count"] as? Int { raum.ungelesen = u }
-            raum.nachrichten = Array(raum.nachrichten.suffix(200))
+            raum.nachrichten = Array(raum.nachrichten.suffix(1000))
             raeume[id] = raum
         }
+        // Direktchats: Partner aus „m.direct“ (sonst bleibt nur m.heroes – fehlt bei manchen Räumen)
+        for (person, liste) in direkt { for id in liste where raeume[id] != nil { raeume[id]!.partner = person } }
         return (sortiert(Array(raeume.values)), j["next_batch"] as? String ?? "")
+    }
+
+    /// Antwort von /messages (ältere Nachrichten) vorne an den Raum hängen
+    public static func aelterEinarbeiten(_ j: [String: Any], in raum: inout Raum) {
+        var alt = raum
+        alt.nachrichten = []
+        for e in j["state"] as? [[String: Any]] ?? [] { ereignis(e, in: &alt) }
+        for e in (j["chunk"] as? [[String: Any]] ?? []).reversed() { ereignis(e, in: &alt) }
+        raum.namen.merge(alt.namen) { a, _ in a }
+        raum.bilder.merge(alt.bilder) { a, _ in a }
+        let bekannt = Set(raum.nachrichten.map(\.id))
+        raum.nachrichten = alt.nachrichten.filter { !bekannt.contains($0.id) } + raum.nachrichten
+        raum.vorher = j["end"] as? String ?? "" // fehlt = Anfang erreicht
+    }
+
+    /// Antwort-Zitat alter Clients („> <@x> …“ + Leerzeile) vorne abschneiden
+    public static func ohneZitat(_ t: String) -> String {
+        guard t.hasPrefix(">") else { return t }
+        let z = t.components(separatedBy: "\n")
+        guard let i = z.firstIndex(where: { !$0.hasPrefix(">") }) else { return t }
+        return z[i...].drop { $0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// Ein Ereignis in den Raum einarbeiten: Zustand (Name, Bild, Mitglieder), Nachricht, Bearbeitung, Reaktion, Löschung
+    public static func ereignis(_ e: [String: Any], in raum: inout Raum) {
+        let typ = e["type"] as? String ?? "", inhalt = e["content"] as? [String: Any] ?? [:]
+        let bezug = inhalt["m.relates_to"] as? [String: Any] ?? [:]
+        switch typ {
+        case "m.room.name": raum.titel = inhalt["name"] as? String ?? ""
+        case "m.room.encryption": raum.verschluesselt = true
+        case "m.room.avatar": raum.avatar = inhalt["url"] as? String ?? ""
+        case "m.room.member":
+            if let k = e["state_key"] as? String {
+                if let n = inhalt["displayname"] as? String, !n.isEmpty { raum.namen[k] = n }
+                if let a = inhalt["avatar_url"] as? String { raum.bilder[k] = a }
+            }
+        case "m.reaction":
+            guard bezug["rel_type"] as? String == "m.annotation", let ziel = bezug["event_id"] as? String, let emoji = bezug["key"] as? String,
+                  let eid = e["event_id"] as? String, let i = raum.nachrichten.firstIndex(where: { $0.id == ziel }),
+                  !raum.nachrichten[i].reaktionen.contains(where: { $0.id == eid }) else { return }
+            raum.nachrichten[i].reaktionen.append(Reaktion(id: eid, absender: e["sender"] as? String ?? "", emoji: emoji))
+        case "m.room.redaction":
+            guard let ziel = e["redacts"] as? String ?? inhalt["redacts"] as? String else { return }
+            raum.nachrichten.removeAll { $0.id == ziel }
+            for i in raum.nachrichten.indices { raum.nachrichten[i].reaktionen.removeAll { $0.id == ziel } }
+        case "m.room.message", "m.room.encrypted":
+            guard let eid = e["event_id"] as? String, !raum.nachrichten.contains(where: { $0.id == eid }) else { return }
+            if bezug["rel_type"] as? String == "m.replace" {
+                guard let ziel = bezug["event_id"] as? String, let neu = inhalt["m.new_content"] as? [String: Any],
+                      let i = raum.nachrichten.firstIndex(where: { $0.id == ziel }), raum.nachrichten[i].absender == e["sender"] as? String else { return }
+                let a = anhang(neu)
+                raum.nachrichten[i].text = a.map(anhangText) ?? (neu["body"] as? String ?? raum.nachrichten[i].text)
+                if a != nil { raum.nachrichten[i].anhang = a }
+                raum.nachrichten[i].bearbeitet = true
+                return
+            }
+            let enc = typ == "m.room.encrypted"
+            let anhang = enc ? nil : anhang(inhalt)
+            let antwort = (bezug["m.in_reply_to"] as? [String: Any])?["event_id"] as? String ?? ""
+            let body = inhalt["body"] as? String ?? ""
+            let text = enc ? "🔒 Verschlüsselte Nachricht – nur in Element/IServ lesbar" : anhang.map(anhangText) ?? (antwort.isEmpty ? body : ohneZitat(body))
+            guard !text.isEmpty else { return } // gelöscht
+            let ms = (e["origin_server_ts"] as? NSNumber)?.doubleValue ?? 0
+            var n = Nachricht(id: eid, absender: e["sender"] as? String ?? "", text: text, zeit: Date(timeIntervalSince1970: ms / 1000), verschluesselt: enc, anhang: anhang)
+            n.antwortAuf = antwort
+            raum.nachrichten.append(n)
+        default: break
+        }
     }
 }
