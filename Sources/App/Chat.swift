@@ -14,6 +14,8 @@ import MorgenKern
     var direkt: [String: [String]] = [:]
     /// Profile, die der Raum nicht mitliefert (Profilbilder einzelner Personen)
     var profile: [String: Matrix.Person] = [:]
+    /// mxc → warum das Bild nicht kam (für die Diagnose)
+    var bildFehler: [String: String] = [:]
     private var matrix: Matrix?
     private var weiter = ""
     private var schleife: Task<Void, Never>?
@@ -98,6 +100,8 @@ import MorgenKern
 
     func stop() { sichern(sofort: true); schleife?.cancel(); schleife = nil }
 
+    var matrixJetzt: Matrix? { matrix }
+
     /// Profilbild/Name für Personen holen, die der Raum ohne Bild liefert (Direktchats, Absender in Gruppen)
     private func profileNachladen() {
         guard let m = matrix else { return }
@@ -136,7 +140,11 @@ import MorgenKern
         // Vorschaubilder (Profilbilder, Fotos im Verlauf) auch auf der Platte – mxc-Inhalte ändern sich nie
         let datei = Self.ordner.appendingPathComponent("b-" + (mxc.split(separator: "/").last.map(String.init) ?? "x") + "-\(groesse).bin")
         if groesse > 0, let d = try? Data(contentsOf: datei), let b = UIImage(data: d) { bilder.setObject(b, forKey: k); return b }
-        guard let m = matrix, let d = try? await m.medien(mxc, groesse: groesse), let b = UIImage(data: d) else { return nil }
+        guard let m = matrix else { return nil }
+        let d: Data
+        do { d = try await m.medien(mxc, groesse: groesse) } catch { bildFehler[mxc] = error.localizedDescription; return nil }
+        guard let b = UIImage(data: d) else { bildFehler[mxc] = "kein lesbares Bild (\(d.count) Bytes)"; return nil }
+        bildFehler[mxc] = nil
         bilder.setObject(b, forKey: k)
         if groesse > 0 { try? d.write(to: datei) }
         return b
@@ -415,7 +423,8 @@ struct MatrixBild: View {
         Group {
             if let bild { Image(uiImage: bild).resizable().aspectRatio(contentMode: fuellen ? .fill : .fit) } else { Color.clear }
         }
-        .task(id: mxc) { bild = await ChatModell.shared.bild(mxc, groesse: groesse) }
+        // nach der Anmeldung noch einmal versuchen (aus dem Speicher gezeigt, bevor der Server da war)
+        .task(id: "\(mxc)|\(ChatModell.shared.angemeldet)") { if bild == nil { bild = await ChatModell.shared.bild(mxc, groesse: groesse) } }
     }
 }
 
@@ -435,6 +444,7 @@ struct ChatRaum: View {
     @State private var fotos: [PhotosPickerItem] = []
     @State private var dateiWahl = false
     @State private var sendet = false
+    @State private var info = false
     @Environment(\.colorScheme) private var schema
     @State private var text = ""
     @FocusState private var tippt: Bool
@@ -491,14 +501,18 @@ struct ChatRaum: View {
         .toolbar {
             if let r = raum {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
-                        ChatBild(name: chat.listenName(r), mxc: chat.listenBild(r))
-                        Text(chat.listenName(r)).font(.headline).lineLimit(1)
+                    Button { info = true } label: {
+                        HStack(spacing: 8) {
+                            ChatBild(name: chat.listenName(r), mxc: chat.listenBild(r))
+                            Text(chat.listenName(r)).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
         .onAppear { if let r = raum { chat.gelesen(r) } }
+        .sheet(isPresented: $info) { if let r = raum { NavigationStack { ChatInfo(raum: r) } } }
         .quickLookPreview($vorschau)
         .photosPicker(isPresented: $fotoWahl, selection: $fotos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: fotos) { _, neu in guard !neu.isEmpty else { return }; let l = neu; fotos = []; Task { await fotosSenden(l) } }
@@ -724,5 +738,55 @@ struct ChatRaum: View {
         let k = Calendar.current
         let tag = k.isDateInToday(d) ? "Heute" : k.isDateInYesterday(d) ? "Gestern" : d.formatted(.dateTime.weekday(.wide).day().month(.wide))
         return tag + " " + d.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Wer ist im Chat – mit Profilbild und, falls keins kommt, warum (Diagnose für fehlende Profilbilder)
+struct ChatInfo: View {
+    let raum: Matrix.Raum
+    @State private var chat = ChatModell.shared
+    @State private var geprueft: [String: (Matrix.Person?, String)] = [:]
+    @Environment(\.dismiss) private var schliessen
+
+    private var personen: [String] {
+        var l: [String] = []
+        for id in [raum.gegenueber, raum.einlader] + raum.helden + raum.nachrichten.reversed().map(\.absender) where !id.isEmpty && id != chat.ich && !l.contains(id) { l.append(id) }
+        return Array(l.prefix(30))
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(personen, id: \.self) { id in
+                    let mxc = chat.bild(von: id, in: raum)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 12) {
+                            ChatBild(name: chat.name(von: id, in: raum), mxc: mxc, gross: true)
+                            VStack(alignment: .leading) {
+                                Text(chat.name(von: id, in: raum)).font(.headline)
+                                Text(id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                        }
+                        Group {
+                            Text("Im Raum: " + ((raum.bilder[id] ?? "").isEmpty ? "kein Bild" : raum.bilder[id]!))
+                            if let g = geprueft[id] {
+                                Text("Profil: " + (g.0.map { $0.bild.isEmpty ? "kein Bild hinterlegt" : $0.bild } ?? "Fehler – \(g.1)"))
+                            }
+                            if !mxc.isEmpty, let f = chat.bildFehler[mxc] { Text("Laden: \(f)").foregroundStyle(.orange) }
+                        }
+                        .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+            } header: { Text(raum.gruppe ? "Personen" : "Direktchat") } footer: {
+                Text("Fehlt ein Profilbild, zeigt die Zeile darunter, ob der Chat-Server eins kennt. Ein Bildschirmfoto davon hilft bei der Fehlersuche.")
+            }
+        }
+        .navigationTitle(chat.listenName(raum))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fertig") { schliessen() } } }
+        .task {
+            guard let m = chat.matrixJetzt else { return }
+            for id in personen { geprueft[id] = await m.profilMitFehler(id) }
+        }
     }
 }

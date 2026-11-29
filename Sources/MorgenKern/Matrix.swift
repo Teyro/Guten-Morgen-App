@@ -284,14 +284,37 @@ public struct Matrix: Sendable {
     }
 
     /// Bild/Datei laden (mit Anmeldung, wie Element)
+    /// Bild/Datei laden. Reihenfolge: v1 (angemeldet) Vorschau → v1 ganz → alter v3-Weg; http(s)-Adressen direkt.
+    /// Manche Profilbilder kommen nur über einen dieser Wege (z. B. kein Vorschaubild für das Format).
     public func medien(_ mxc: String, groesse: Int = 0) async throws -> Data {
-        guard let p = Self.medienPfad(mxc, groesse: groesse) else { throw Fehler.server(0, "") }
-        var r = URLRequest(url: URL(string: Self.server + p)!, timeoutInterval: 60)
-        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if mxc.hasPrefix("http"), let u = URL(string: mxc) { return try await laden(u) }
+        guard Self.medienPfad(mxc, groesse: groesse) != nil else { throw Fehler.server(0, "keine mxc-Adresse") }
+        var wege: [String] = []
+        if groesse > 0 { wege.append(Self.medienPfad(mxc, groesse: groesse)!) }
+        wege.append(Self.medienPfad(mxc)!)
+        let alt = wege.map { $0.replacingOccurrences(of: "/_matrix/client/v1/media/", with: "/_matrix/media/v3/") }
+        var letzter: Error = Fehler.server(0, "")
+        for p in wege + alt {
+            do { return try await laden(URL(string: Self.server + p)!) } catch { letzter = error }
+        }
+        throw letzter
+    }
+
+    private func laden(_ u: URL) async throws -> Data {
+        var r = URLRequest(url: u, timeoutInterval: 60)
+        if u.absoluteString.hasPrefix(Self.server) { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (d, a) = try await URLSession.shared.data(for: r)
         let s = (a as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(s) else { throw Fehler.server(s, "") }
         return d
+    }
+
+    /// Profil wie [profil], aber mit Fehlertext (für die Diagnose)
+    public func profilMitFehler(_ id: String) async -> (Person?, String) {
+        do {
+            let j = try await Self.anfrage("/_matrix/client/v3/profile/\(Self.pfad(id))", token: token)
+            return (Person(id: id, name: j["displayname"] as? String ?? Matrix.lokal(id), bild: j["avatar_url"] as? String ?? ""), "")
+        } catch { return (nil, error.localizedDescription) }
     }
 
     /// Anhang aus dem Inhalt einer Nachricht (msgtype m.image/m.video/m.audio/m.file)
