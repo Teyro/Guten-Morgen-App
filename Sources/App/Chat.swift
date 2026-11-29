@@ -22,12 +22,12 @@ import MorgenKern
     @ObservationIgnored private var getipptAm = Date.distantPast
     @ObservationIgnored private var gesichertAm = Date.distantPast
 
-    private static var ordner: URL {
+    nonisolated private static var ordner: URL {
         let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chat", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
-    private static var speicherDatei: URL { ordner.appendingPathComponent("raeume.json") }
+    nonisolated private static var speicherDatei: URL { ordner.appendingPathComponent("raeume.json") }
 
     /// Letzten Stand sofort zeigen (bevor der Server antwortet); danach holt /sync nur das Neue
     private func ausSpeicher(ich: String) {
@@ -42,7 +42,8 @@ import MorgenKern
         guard let m = matrix, !weiter.isEmpty, sofort || Date().timeIntervalSince(gesichertAm) > 10 else { return }
         gesichertAm = Date()
         let s = ChatSpeicher(ich: m.ich, weiter: weiter, direkt: direkt, raeume: raeume, profile: profile)
-        Task.detached(priority: .utility) { s.schreiben(Self.speicherDatei) }
+        let ziel = Self.speicherDatei
+        Task.detached(priority: .utility) { s.schreiben(ziel) }
     }
 
     var ich: String { matrix?.ich ?? "" }
