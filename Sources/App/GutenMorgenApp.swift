@@ -37,7 +37,7 @@ struct GutenMorgenApp: App {
                     // gutenmorgen://vorlesen (z. B. aus einem Kurzbefehl nach dem Wecker), gutenmorgen://gutenacht
                     switch url.host {
                     case "vorlesen": Task { await kern.briefingVorlesen() }
-                    case "gutenacht": Task { await kern.guteNacht() }
+                    case "gutenacht" where !Marke.schule: Task { await kern.guteNacht() }
                     // aus Mein Tag: Einstellungen übernehmen (mit Rückfrage)
                     case "import": kern.importAnfrage = ImportDaten.aus(url: url)
                     // aus dem Widget: Bereich öffnen

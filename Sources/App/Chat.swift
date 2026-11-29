@@ -20,6 +20,30 @@ import MorgenKern
     @ObservationIgnored private let bilder = NSCache<NSString, UIImage>()
     @ObservationIgnored private var gefragt = Set<String>()
     @ObservationIgnored private var getipptAm = Date.distantPast
+    @ObservationIgnored private var gesichertAm = Date.distantPast
+
+    private static var ordner: URL {
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chat", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    private static var speicherDatei: URL { ordner.appendingPathComponent("raeume.json") }
+
+    /// Letzten Stand sofort zeigen (bevor der Server antwortet); danach holt /sync nur das Neue
+    private func ausSpeicher(ich: String) {
+        guard raeume.isEmpty, let s = ChatSpeicher.lesen(Self.speicherDatei, ich: ich) else { return }
+        raeume = Matrix.sortiert(s.raeume); weiter = s.weiter; direkt = s.direkt
+        profile.merge(s.profile) { a, _ in a }
+        gefragt.formUnion(s.profile.keys)
+    }
+
+    /// Höchstens alle 10 Sekunden (oder [sofort]) auf die Platte
+    func sichern(sofort: Bool = false) {
+        guard let m = matrix, !weiter.isEmpty, sofort || Date().timeIntervalSince(gesichertAm) > 10 else { return }
+        gesichertAm = Date()
+        let s = ChatSpeicher(ich: m.ich, weiter: weiter, direkt: direkt, raeume: raeume, profile: profile)
+        Task.detached(priority: .utility) { s.schreiben(Self.speicherDatei) }
+    }
 
     var ich: String { matrix?.ich ?? "" }
     var ungelesen: Int { raeume.reduce(0) { $0 + $1.ungelesen } }
@@ -32,14 +56,17 @@ import MorgenKern
             while !Task.isCancelled {
                 do {
                     guard let m = try await anmelden(kern) else { break }
+                    ausSpeicher(ich: m.ich)
                     laedt = raeume.isEmpty
                     let j = try await m.sync(seit: weiter, warten: weiter.isEmpty ? 0 : 25_000)
                     if let d = Matrix.direkt(j) { direkt = d }
                     (raeume, weiter) = Matrix.einarbeiten(j, in: raeume, ich: m.ich, direkt: direkt)
                     fehler = ""; laedt = false
                     profileNachladen()
+                    sichern()
                 } catch Matrix.Fehler.anmeldung where matrix != nil {
-                    matrix = nil; weiter = ""; Schluesselbund.speichern("", "matrix") // Token abgelaufen → neu anmelden
+                    // Token abgelaufen → neu anmelden; das alte Merkzeichen gilt dann nicht mehr
+                    matrix = nil; weiter = ""; Schluesselbund.speichern("", "matrix"); try? FileManager.default.removeItem(at: Self.speicherDatei)
                 } catch Matrix.Fehler.anmeldung {
                     fehler = Matrix.Fehler.anmeldung.localizedDescription; break // falsche Daten nicht wiederholen (Kontosperre)
                 } catch is CancellationError { break
@@ -68,7 +95,7 @@ import MorgenKern
         return m
     }
 
-    func stop() { schleife?.cancel(); schleife = nil }
+    func stop() { sichern(sofort: true); schleife?.cancel(); schleife = nil }
 
     /// Profilbild/Name für Personen holen, die der Raum ohne Bild liefert (Direktchats, Absender in Gruppen)
     private func profileNachladen() {
@@ -105,8 +132,12 @@ import MorgenKern
     func bild(_ mxc: String, groesse: Int) async -> UIImage? {
         let k = "\(mxc)|\(groesse)" as NSString
         if let b = bilder.object(forKey: k) { return b }
+        // Vorschaubilder (Profilbilder, Fotos im Verlauf) auch auf der Platte – mxc-Inhalte ändern sich nie
+        let datei = Self.ordner.appendingPathComponent("b-" + (mxc.split(separator: "/").last.map(String.init) ?? "x") + "-\(groesse).bin")
+        if groesse > 0, let d = try? Data(contentsOf: datei), let b = UIImage(data: d) { bilder.setObject(b, forKey: k); return b }
         guard let m = matrix, let d = try? await m.medien(mxc, groesse: groesse), let b = UIImage(data: d) else { return nil }
         bilder.setObject(b, forKey: k)
+        if groesse > 0 { try? d.write(to: datei) }
         return b
     }
 
@@ -262,6 +293,7 @@ struct ChatListe: View {
         }
         .sheet(isPresented: $neu) { NeuerChat { id in neu = false; offen = id } }
         .onAppear { chat.start(kern); Melder.chatGelesen() }
+        .onDisappear { chat.sichern(sofort: true) }
     }
 
     private func zeile(_ r: Matrix.Raum) -> some View {

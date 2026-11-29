@@ -118,3 +118,23 @@ final class FlurfunkTests: XCTestCase {
         XCTAssertFalse(Flurfunk.imFenster(zeit(28, 8, 0))) // Samstag
     }
 }
+
+final class ChatSpeicherTests: XCTestCase {
+    func testHinUndZurueck() throws {
+        var r = Matrix.Raum(id: "!a:s"); r.titel = "Kollegium"; r.tippen = ["@x:s"]
+        var n = Matrix.Nachricht(id: "$1", absender: "@x:s", text: "Hallo", zeit: Date(timeIntervalSince1970: 1_700_000_000))
+        n.reaktionen = [Matrix.Reaktion(id: "$2", absender: "@y:s", emoji: "👍")]
+        n.anhang = Matrix.Anhang(art: .bild, mxc: "mxc://s/b", name: "b.jpg")
+        r.nachrichten = (0..<200).map { var m = n; m.id = "$\($0)"; return m }
+        var e = Matrix.Raum(id: "!e:s"); e.einladung = true
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("chat-test.json")
+        ChatSpeicher(ich: "@ich:s", weiter: "s9", direkt: ["@x:s": ["!a:s"]], raeume: [r, e]).schreiben(u)
+        let s = try XCTUnwrap(ChatSpeicher.lesen(u, ich: "@ich:s"))
+        XCTAssertEqual(s.weiter, "s9")
+        XCTAssertEqual(s.raeume.map(\.id), ["!a:s"])
+        XCTAssertEqual(s.raeume[0].nachrichten.count, 150)
+        XCTAssertEqual(s.raeume[0].nachrichten[0].anhang?.art, .bild)
+        XCTAssertTrue(s.raeume[0].tippen.isEmpty)
+        XCTAssertNil(ChatSpeicher.lesen(u, ich: "@anders:s"))
+    }
+}

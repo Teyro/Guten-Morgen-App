@@ -11,7 +11,7 @@ public struct Matrix: Sendable {
 
     public init(token: String, ich: String) { self.token = token; self.ich = ich }
 
-    public struct Nachricht: Hashable, Identifiable, Sendable {
+    public struct Nachricht: Hashable, Identifiable, Sendable, Codable {
         public var id: String
         public var absender: String
         public var text: String
@@ -39,22 +39,22 @@ public struct Matrix: Sendable {
         public var wer: [String]
     }
 
-    public struct Reaktion: Hashable, Sendable {
+    public struct Reaktion: Hashable, Sendable, Codable {
         public var id: String
         public var absender: String
         public var emoji: String
     }
 
     /// Jemand aus dem Verzeichnis des Chat-Servers (Kollegium, Eltern)
-    public struct Person: Hashable, Identifiable, Sendable {
+    public struct Person: Hashable, Identifiable, Sendable, Codable {
         public var id: String
         public var name: String
         public var bild = ""
         public init(id: String, name: String, bild: String = "") { self.id = id; self.name = name; self.bild = bild }
     }
 
-    public struct Anhang: Hashable, Sendable {
-        public enum Art: String, Sendable { case bild, video, audio, datei }
+    public struct Anhang: Hashable, Sendable, Codable {
+        public enum Art: String, Sendable, Codable { case bild, video, audio, datei }
         public var art: Art
         public var mxc: String
         public var name: String
@@ -68,7 +68,7 @@ public struct Matrix: Sendable {
         }
     }
 
-    public struct Raum: Hashable, Identifiable, Sendable {
+    public struct Raum: Hashable, Identifiable, Sendable, Codable {
         public var id: String
         public var titel = ""
         /// Matrix-ID → Anzeigename
@@ -457,4 +457,30 @@ public struct Matrix: Sendable {
         default: break
         }
     }
+}
+
+/// Zwischenspeicher des Chats: Räume mit Nachrichten und das Merkzeichen des letzten /sync – beim Öffnen sofort da,
+/// danach holt der Server nur noch das Neue. Gehört zu einem Konto ([ich]); ein anderes Konto verwirft ihn.
+public struct ChatSpeicher: Codable, Sendable {
+    public static let version = 1
+    public var version = ChatSpeicher.version
+    public var ich: String
+    public var weiter: String
+    public var direkt: [String: [String]]
+    public var raeume: [Matrix.Raum]
+    /// nachgeladene Profile (Name, Bild) einzelner Personen
+    public var profile: [String: Matrix.Person]
+    public init(ich: String, weiter: String, direkt: [String: [String]], raeume: [Matrix.Raum], profile: [String: Matrix.Person] = [:]) {
+        self.ich = ich; self.weiter = weiter; self.direkt = direkt; self.profile = profile
+        // je Raum die letzten 150 Nachrichten reichen zum Anzeigen; Einladungen nicht (kommen beim nächsten Sync wieder)
+        self.raeume = raeume.filter { !$0.einladung }.map { var r = $0; r.nachrichten = Array(r.nachrichten.suffix(150)); r.tippen = []; return r }
+    }
+
+    public static func lesen(_ u: URL, ich: String) -> ChatSpeicher? {
+        guard let d = try? Data(contentsOf: u), let s = try? JSONDecoder().decode(ChatSpeicher.self, from: d),
+              s.version == version, s.ich == ich || ich.isEmpty else { return nil }
+        return s
+    }
+
+    public func schreiben(_ u: URL) { if let d = try? JSONEncoder().encode(self) { try? d.write(to: u, options: .atomic) } }
 }

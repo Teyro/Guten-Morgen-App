@@ -201,16 +201,21 @@ struct HauptAnsicht: View {
         .padding(.top, 8)
     }
 
+    /// Gute Nacht und Nachtmodus (Home Assistant, Weckmusik) sind nur für mich – nicht in der Schul-App
     private var knoepfe: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Button { Task { await kern.briefingVorlesen() } } label: { GrosserKnopf(symbol: "sun.max.fill", titel: "Vorlesen", farbe: .orange) }
-                Button { Task { await kern.guteNacht() } } label: { GrosserKnopf(symbol: "moon.stars.fill", titel: "Gute Nacht", farbe: .indigo) }
+                if !Marke.schule {
+                    Button { Task { await kern.guteNacht() } } label: { GrosserKnopf(symbol: "moon.stars.fill", titel: "Gute Nacht", farbe: .indigo) }
+                }
             }
-            Button { Task { await kern.nachtVorbereiten(); kern.nachtOffen = true } } label: {
-                Label(kern.musik.quelle == .aus ? "Nachtmodus" : "Nachtmodus · \(kern.musik.anzeige)", systemImage: "bed.double.fill")
-                    .font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 52)
-                    .glasKnopf(.indigo, 16)
+            if !Marke.schule {
+                Button { Task { await kern.nachtVorbereiten(); kern.nachtOffen = true } } label: {
+                    Label(kern.musik.quelle == .aus ? "Nachtmodus" : "Nachtmodus · \(kern.musik.anzeige)", systemImage: "bed.double.fill")
+                        .font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 52)
+                        .glasKnopf(.indigo, 16)
+                }
             }
         }
         .buttonStyle(.plain)
