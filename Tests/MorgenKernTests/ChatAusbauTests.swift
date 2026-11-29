@@ -138,3 +138,13 @@ final class ChatSpeicherTests: XCTestCase {
         XCTAssertNil(ChatSpeicher.lesen(u, ich: "@anders:s"))
     }
 }
+
+final class PersonenSucheTests: XCTestCase {
+    func testPasst() {
+        let p = Matrix.Person(id: "@viviane.haist:s", name: "Viviane Haist")
+        XCTAssertTrue(Matrix.passt(p, "vi"))
+        XCTAssertTrue(Matrix.passt(p, "viv hai"))
+        XCTAssertFalse(Matrix.passt(p, "ist"))
+        XCTAssertTrue(Matrix.passt(Matrix.Person(id: "@x:s", name: "Eltern von Max Muster"), "Eltern von Max"))
+    }
+}

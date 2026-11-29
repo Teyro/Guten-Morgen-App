@@ -210,9 +210,24 @@ import MorgenKern
         raeume.removeAll { $0.id == r.id }
     }
 
+    /// Alle aus den eigenen Chats (Flurfunk, Gruppen …) – einmal je Sitzung geholt
+    @ObservationIgnored private var bekannte: [Matrix.Person]?
+
+    /// Personen suchen: unter den Mitgliedern der eigenen Chats (klappt immer) und im Verzeichnis des Chat-Servers
     func personen(_ text: String) async -> [Matrix.Person] {
         guard let m = matrix else { return [] }
-        do { return try await m.personen(text) } catch { fehler = error.localizedDescription; return [] }
+        if bekannte == nil {
+            var alle: [Matrix.Person] = []
+            for r in raeume where !r.einladung { alle += (try? await m.mitglieder(r.id)) ?? [] }
+            var gesehen = Set<String>()
+            if !alle.isEmpty { bekannte = alle.filter { gesehen.insert($0.id).inserted } }
+        }
+        let lokal = (bekannte ?? []).filter { Matrix.passt($0, text) }
+        var server: [Matrix.Person] = []
+        do { server = try await m.personen(text); fehler = "" } catch { if lokal.isEmpty { fehler = error.localizedDescription } }
+        for p in lokal where !p.bild.isEmpty && profile[p.id] == nil { profile[p.id] = p }
+        var gesehen = Set<String>()
+        return (lokal + server).filter { $0.id != m.ich && gesehen.insert($0.id).inserted }.sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
 
     /// Direktchat mit [p] öffnen: vorhandenen nehmen, sonst neu anlegen; liefert die Raum-ID
