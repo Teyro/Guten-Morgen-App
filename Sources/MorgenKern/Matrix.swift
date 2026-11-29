@@ -245,6 +245,22 @@ public struct Matrix: Sendable {
         }
     }
 
+    /// Alle, die in einem Raum sind (Anzeigename, Bild) – IServ lässt die Verzeichnissuche oft nur wenige finden
+    public func mitglieder(_ raum: String) async throws -> [Person] {
+        let j = try await Self.anfrage("/_matrix/client/v3/rooms/\(Self.pfad(raum))/joined_members", token: token)
+        return (j["joined"] as? [String: Any] ?? [:]).compactMap { id, w in
+            guard id != ich else { return nil }
+            let p = w as? [String: Any] ?? [:]
+            return Person(id: id, name: p["display_name"] as? String ?? Matrix.lokal(id), bild: p["avatar_url"] as? String ?? "")
+        }
+    }
+
+    /// Passt [p] zur Suche? Jedes Wort muss am Anfang eines Namensteils oder im Benutzernamen stehen
+    public static func passt(_ p: Person, _ suche: String) -> Bool {
+        let teile = (p.name + " " + lokal(p.id).replacingOccurrences(of: #"[._-]"#, with: " ", options: .regularExpression)).lowercased().split(whereSeparator: \.isWhitespace)
+        return suche.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { w in teile.contains { $0.hasPrefix(w) } }
+    }
+
     /// Profil (Anzeigename, Bild) – wenn der Raum es nicht mitliefert
     public func profil(_ id: String) async -> Person? {
         guard let j = try? await Self.anfrage("/_matrix/client/v3/profile/\(Self.pfad(id))", token: token) else { return nil }
