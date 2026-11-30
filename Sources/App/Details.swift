@@ -287,11 +287,11 @@ struct VertretungAnsicht: View {
                     ForEach(p.pausen, id: \.self) { a in
                         Zeile(marke: String(a.pause.prefix(1)) + ". P", farbe: .orange, titel: a.reserve ? "Aufsicht (Reserve)" : "Hofaufsicht", unter: "\(a.pause) · \(a.ort)")
                     }
-                    ForEach(p.hinweise, id: \.self) { h in Label(h, systemImage: "exclamationmark.bubble.fill") }
+                    ForEach(p.hinweise, id: \.self) { h in Label { Text(Kuerzel.ersetzt(h, e.kollegium)) } icon: { Image(systemName: "exclamationmark.bubble.fill") } }
                 }
                 if e.flurfunk { FlurfunkHeute(kern: kern) }
                 if !p.alleHinweise.isEmpty {
-                    Section("Wichtig (für alle)") { ForEach(p.alleHinweise, id: \.self) { Text($0).font(.callout) } }
+                    Section("Wichtig (für alle)") { ForEach(p.alleHinweise, id: \.self) { Text(Kuerzel.ersetzt($0, e.kollegium)).font(.callout) } }
                 }
                 if !p.fehlen.isEmpty {
                     Section("Es fehlen (\(p.fehlen.count))") { ForEach(p.fehlen, id: \.self) { k in kollege(k, e) } }
@@ -346,8 +346,9 @@ struct VertretungAnsicht: View {
 
     private func kollege(_ k: String, _ e: MorgenEinstellungen) -> some View {
         HStack {
-            Text(k).font(.body.weight(.bold)).frame(width: 56, alignment: .leading)
-            Text(e.kollegium.first { $0.key.caseInsensitiveCompare(k) == .orderedSame }?.value ?? "").foregroundStyle(.secondary)
+            Text(Kuerzel.fett(k, e.kollegium))
+            Spacer()
+            Text(Kuerzel.name(k, e.kollegium) ?? "").foregroundStyle(.secondary)
         }
     }
 }
@@ -374,5 +375,47 @@ struct GemerktAnsicht: View {
         }
         .navigationTitle("Gemerkte Gerichte")
         .toolbar { EditButton() }
+    }
+}
+
+/// Kürzel-Tabelle: Kürzel → Name, angezeigt als **STA**ke – liegt in der Nextcloud der Schule und gilt auf allen Geräten
+struct KuerzelTabelle: View {
+    @Bindable var kern: Kern
+    @State private var kuerzel = ""
+    @State private var name = ""
+    @State private var suche = ""
+
+    var body: some View {
+        let t = kern.einstellungen.kollegium
+        let liste = t.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .filter { suche.isEmpty || $0.localizedCaseInsensitiveContains(suche) || (t[$0] ?? "").localizedCaseInsensitiveContains(suche) }
+        List {
+            Section {
+                HStack {
+                    TextField("STA", text: $kuerzel).textInputAutocapitalization(.characters).autocorrectionDisabled().frame(width: 70)
+                    TextField("Stake", text: $name).textInputAutocapitalization(.words).autocorrectionDisabled()
+                    Button("Hinzufügen") {
+                        let (k, n) = (kuerzel, name); kuerzel = ""; name = ""
+                        Task { await kern.kuerzelAendern(k, name: n) }
+                    }.disabled(kuerzel.trimmingCharacters(in: .whitespaces).isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if !kuerzel.isEmpty && !name.isEmpty { Text(Kuerzel.fett(kuerzel, [kuerzel: name])).foregroundStyle(.secondary) }
+            } footer: { Text("Steht das Kürzel im Vertretungs- oder Aufteilungsplan, zeigt die App es fett mit dem Rest des Namens: „STA“ + „Stake“ → STAke. Die Tabelle liegt in der Nextcloud der Schule und gilt für alle – auf jedem iPhone und Android-Gerät.") }
+            Section(t.isEmpty ? "Noch keine Kürzel" : "\(t.count) Kürzel") {
+                ForEach(liste, id: \.self) { k in
+                    HStack {
+                        Text(Kuerzel.fett(k, t))
+                        Spacer()
+                        Text(t[k] ?? "").foregroundStyle(.secondary)
+                    }
+                    .swipeActions { Button("Löschen", role: .destructive) { Task { await kern.kuerzelAendern(k, name: nil) } } }
+                    .contextMenu { Button("Bearbeiten") { kuerzel = k; name = t[k] ?? "" } }
+                }
+            }
+        }
+        .searchable(text: $suche, prompt: "Kürzel oder Name")
+        .navigationTitle("Kürzel-Tabelle")
+        .refreshable { await kern.kuerzelAbgleichen() }
+        .task { await kern.kuerzelAbgleichen() }
     }
 }

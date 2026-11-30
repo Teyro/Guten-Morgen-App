@@ -17,8 +17,8 @@
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
 	<key>NSSupportsLiveActivities</key><true/>
-	<key>UIBackgroundModes</key><array><string>audio</string><string>fetch</string></array>
-	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).aktualisieren</string></array>
+	<key>UIBackgroundModes</key><array><string>audio</string><string>fetch</string><string>processing</string></array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).aktualisieren</string><string>$(PRODUCT_BUNDLE_IDENTIFIER).untis</string></array>
 	<key>NSCameraUsageDescription</key><string>Zum Scannen des QR-Codes „Untis Mobile“ aus WebUntis.</string>
 	<key>NSAppleMusicUsageDescription</key><string>Damit ein Titel aus deiner Mediathek als Weckmusik spielen kann.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key><string>Für die Weckzeit (früher wecken vor dem ersten Termin) und das Morgen-Briefing.</string>

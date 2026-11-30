@@ -394,7 +394,7 @@ struct SchuleKarte: View {
                 }.buttonStyle(.plain)
                 .sheet(isPresented: $bemerkungen) {
                     NavigationStack {
-                        List(p.alleHinweise, id: \.self) { Text($0) }
+                        List(p.alleHinweise, id: \.self) { Text(Kuerzel.ersetzt($0, kern.einstellungen.kollegium)) }
                             .navigationTitle("Bemerkungen").navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("Fertig") { bemerkungen = false } }
                     }.presentationDetents([.medium, .large])
@@ -462,8 +462,8 @@ struct SchuleKarte: View {
                               titel: a.reserve ? "Aufsicht (Reserve)" : "Hofaufsicht", unter: "\(a.pause) · \(a.ort)")
                     }
                     }
-                    ForEach(p.hinweise, id: \.self) { h in Label(h, systemImage: "exclamationmark.bubble.fill").font(.callout).foregroundStyle(.secondary) }
-                    if !p.fehlen.isEmpty { Text("Es fehlen: " + p.fehlen.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
+                    ForEach(p.hinweise, id: \.self) { h in Label { Text(Kuerzel.ersetzt(h, kern.einstellungen.kollegium)) } icon: { Image(systemName: "exclamationmark.bubble.fill") }.font(.callout).foregroundStyle(.secondary) }
+                    if !p.fehlen.isEmpty { Text(AttributedString("Es fehlen: ") + Kuerzel.ersetzt(p.fehlen.joined(separator: ", "), kern.einstellungen.kollegium)).font(.caption).foregroundStyle(.secondary) }
                 } else if !kern.vertretungFehler.isEmpty {
                     Label(kern.vertretungFehler, systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.secondary)
                 }
@@ -690,6 +690,9 @@ struct EinstellungenAnsicht: View {
                     TextEditor(text: $haeuserText).frame(minHeight: 80).font(.callout.monospaced()).textInputAutocapitalization(.never)
                         .onChange(of: haeuserText) { _, neu in k.einstellungen.haeuser = Vertretung.haeuser(text: neu) }
                 }
+                NavigationLink { KuerzelTabelle(kern: kern) } label: {
+                    LabeledContent("Kürzel-Tabelle", value: kern.einstellungen.kollegium.isEmpty ? "leer" : "\(kern.einstellungen.kollegium.count) Namen")
+                }
             } header: { Text("Vertretung") } footer: { Text("Cloud-Ordner mit dem Vertretungsplan (Word-Dateien). Gelesen wird nur, was für dein Kürzel drinsteht – Stunden, Hofaufsicht und Hinweise. Häuser je Zeile, z. B. „Haus 1: 1a, 1b, 2a“: dann steht dabei, wohin du musst. „Neuer Plan da“ prüft im Hintergrund etwa alle 30 Minuten, morgens alle 5. „Dringend“ kommt auch im Fokus und in der Zusammenfassung sofort durch.") }
 
             Section {
@@ -722,6 +725,10 @@ struct EinstellungenAnsicht: View {
                     SecureField("Schul-Ordner-Passwort (Untis-Sicherung)", text: $k.schulOrdnerPasswort)
                     Button("Jetzt laden") { Task { await kern.untisLaden(erzwingen: true); kern.meldung = kern.untisFehler.isEmpty ? "Stundenplan aus WebUntis geladen" : kern.untisFehler } }
                     if !kern.untisFehler.isEmpty { Text(kern.untisFehler).font(.footnote).foregroundStyle(.orange) }
+                    if !Marke.schule {
+                        LabeledContent("Untis-Sicherung", value: "Mo–Fr 5–7 Uhr")
+                        if !kern.untisSicherungMeldung.isEmpty { Text(kern.untisSicherungMeldung).font(.footnote).foregroundStyle(.secondary) }
+                    }
                 }
             } header: { Text("WebUntis") } footer: { Text("In WebUntis auf deinen Namen → Freigaben → „Zugriff über Untis Mobile“ → Anzeigen. Unter dem QR-Code stehen Url, Schule, Benutzer und Schlüssel – hier abtippen (oder den QR-Code von einem anderen Bildschirm scannen). Damit meldet sich die App wie die Untis-App an, auch mit zweitem Faktor, und braucht dein Passwort nicht. Geladen werden deine Stunden und die Pläne deiner Klassen. Von Hand Eingetragenes in „Mein Stundenplan“ bleibt – Untis füllt nur freie Stunden. Fällt WebUntis aus, nimmt die App die tägliche Untis-Sicherung aus dem Schul-Ordner (dafür das Passwort des Schul-Ordners eintragen).") }
             .sheet(isPresented: $scannen) {

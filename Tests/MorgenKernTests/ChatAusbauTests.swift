@@ -148,3 +148,50 @@ final class PersonenSucheTests: XCTestCase {
         XCTAssertTrue(Matrix.passt(Matrix.Person(id: "@x:s", name: "Eltern von Max Muster"), "Eltern von Max"))
     }
 }
+
+final class KuerzelTests: XCTestCase {
+    let t = ["STA": "Stake", "MEY": "Meyer", "KÖ": "Frau Köhler"]
+
+    func testTeile() {
+        XCTAssertEqual(Kuerzel.teile("STA", t).rest, "ke")
+        XCTAssertEqual(Kuerzel.teile("Sta", t).rest, "ke")
+        XCTAssertEqual(Kuerzel.teile("KÖ", t).rest, " Frau Köhler")
+        XCTAssertEqual(Kuerzel.teile("XY", t).rest, "")
+    }
+
+    func testErsetzt() {
+        let a = Kuerzel.ersetzt("Aufteilung 2a: STA, Mey und die Sta-Gruppe", t)
+        XCTAssertEqual(String(a.characters), "Aufteilung 2a: STAke, Meyer und die Stake-Gruppe")
+        let fett = a.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(a[$0.range].characters) }
+        XCTAssertEqual(fett, ["STA", "Mey", "Sta"])
+        XCTAssertEqual(String(Kuerzel.ersetzt("die sta", t).characters), "die sta")
+    }
+
+    func testAbgleich() {
+        XCTAssertEqual(Kuerzel.zusammen(nextcloud: ["STA": "Stake"], lokal: ["STA": "Alt", "MEY": "Meyer"], ersterAbgleich: true), ["STA": "Stake", "MEY": "Meyer"])
+        XCTAssertEqual(Kuerzel.zusammen(nextcloud: ["STA": "Stake"], lokal: ["MEY": "Meyer"], ersterAbgleich: false), ["STA": "Stake"])
+        XCTAssertEqual(Kuerzel.lesen(Kuerzel.daten(t)), t)
+    }
+
+    func testSicherungFaellig() {
+        var c = DateComponents(); c.year = 2026; c.month = 11; c.day = 30; c.hour = 5; c.minute = 30   // Montag
+        let mo = Zeit.kalender.date(from: c)!
+        XCTAssertTrue(Untis.sicherungFaellig(jetzt: mo, zuletzt: ""))
+        XCTAssertFalse(Untis.sicherungFaellig(jetzt: mo, zuletzt: "2026-11-30"))
+        XCTAssertFalse(Untis.sicherungFaellig(jetzt: mo.addingTimeInterval(2 * 3600), zuletzt: ""))
+        XCTAssertFalse(Untis.sicherungFaellig(jetzt: mo.addingTimeInterval(-2 * 86400), zuletzt: ""))   // Samstag
+        let st = Untis.sicherungStunde(["date": 20261130, "startTime": 800, "endTime": 845, "kl": [["name": "2b"]], "te": [["name": "Mey", "orgname": "Sta"]], "code": "irregular"])
+        XCTAssertEqual(st["von"] as? String, "08:00")
+        XCTAssertEqual(st["lehrerVorher"] as? [String], ["Sta"])
+        XCTAssertEqual(st["code"] as? String, "irregular")
+    }
+}
+
+final class KennungTests: XCTestCase {
+    func testKennung() {
+        XCTAssertEqual(Matrix.kennung("12345", ich: "@99:s5586.schuldock.de"), "@12345:s5586.schuldock.de")
+        XCTAssertEqual(Matrix.kennung("@a.b:x.de", ich: "@99:s5586.schuldock.de"), "@a.b:x.de")
+        XCTAssertNil(Matrix.kennung("Johanna Griese", ich: "@99:s5586.schuldock.de"))
+        XCTAssertNil(Matrix.kennung("ab", ich: "@99:s5586.schuldock.de"))
+    }
+}

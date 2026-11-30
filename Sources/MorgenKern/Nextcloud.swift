@@ -78,6 +78,29 @@ public struct Nextcloud: Sendable {
         return d
     }
 
+    /// Datei ablegen: erst in die eigene Wurzel, dann an ihren Platz verschieben
+    /// (eingebundene Schuldock-Ordner lehnen die Zwischendateien eines direkten PUT ab – wie im DammTable-Exporter)
+    public func ablegen(_ pfad: String, _ daten: Data, typ: String = "application/json") async throws {
+        func rufe(_ p: String, _ methode: String, kopf: [String: String] = [:], koerper: Data? = nil) async throws -> Int {
+            guard let u = url(p) else { throw Fehler.text("Nextcloud-Adresse ungültig.") }
+            var r = anfrage(u, methode: methode)
+            for (k, v) in kopf { r.setValue(v, forHTTPHeaderField: k) }
+            r.httpBody = koerper
+            return ((try await URLSession.shared.data(for: r)).1 as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        let teile = pfad.split(separator: "/").map(String.init)
+        if teile.count > 1 {
+            let m = try await rufe(teile.dropLast().joined(separator: "/") + "/", "MKCOL")
+            guard [201, 405].contains(m) else { throw Fehler.text(m == 401 ? "Nextcloud: App-Passwort falsch." : "Nextcloud-Ordner: HTTP \(m)") }
+        }
+        let tmp = "ablage-\(Int(Date().timeIntervalSince1970))-\(teile.last ?? "datei")"
+        let p = try await rufe(tmp, "PUT", kopf: ["Content-Type": typ], koerper: daten)
+        guard [200, 201, 204].contains(p) else { throw Fehler.text(p == 401 ? "Nextcloud: App-Passwort falsch." : "Hochladen: HTTP \(p)") }
+        guard let ziel = url(pfad)?.absoluteString else { throw Fehler.text("Nextcloud-Adresse ungültig.") }
+        let v = try await rufe(tmp, "MOVE", kopf: ["Destination": ziel, "Overwrite": "T"])
+        guard [201, 204].contains(v) else { _ = try? await rufe(tmp, "DELETE"); throw Fehler.text("Verschieben: HTTP \(v)") }
+    }
+
     /// Ordner der Fußballplatz-Pläne
     public static let planOrdner = "DammAPP"
 

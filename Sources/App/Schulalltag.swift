@@ -86,6 +86,29 @@ enum HintergrundLauf {
             }
             aufgabe.expirationHandler = { arbeit.cancel() }
         }
+        // Untis-Sicherung (nur GutenMorgen): längerer Lauf, iOS startet ihn morgens, meist während das iPhone lädt
+        guard !Marke.schule else { return }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: untisKennung, using: nil) { aufgabe in
+            let arbeit = Task { @MainActor in
+                await kern.untisSicherungTaeglich()
+                aufgabe.setTaskCompleted(success: true)
+            }
+            aufgabe.expirationHandler = { arbeit.cancel() }
+        }
+    }
+
+    static let untisKennung = (Bundle.main.bundleIdentifier ?? "de.teyro.gutenmorgen") + ".untis"
+
+    /// Nächster Werktag 5:05 (heute, wenn noch davor)
+    static func untisPlanen(jetzt: Date = Date()) {
+        guard !Marke.schule else { return }
+        let k = Zeit.kalender
+        var ziel = k.date(bySettingHour: 5, minute: 5, second: 0, of: jetzt) ?? jetzt
+        while ziel <= jetzt || [1, 7].contains(k.component(.weekday, from: ziel)) { ziel = k.date(byAdding: .day, value: 1, to: ziel) ?? ziel.addingTimeInterval(86400) }
+        let r = BGProcessingTaskRequest(identifier: untisKennung)
+        r.requiresNetworkConnectivity = true
+        r.earliestBeginDate = ziel
+        try? BGTaskScheduler.shared.submit(r)
     }
 
     /// Nächster Lauf: zum nächsten Wechsel im Schultag, 70 Minuten vor dem Wecker – und fest morgens (6:45) und nach 13:30,
@@ -103,5 +126,6 @@ enum HintergrundLauf {
         r.earliestBeginDate = ziel
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: kennung)
         try? BGTaskScheduler.shared.submit(r)
+        untisPlanen()
     }
 }

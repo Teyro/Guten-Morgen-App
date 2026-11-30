@@ -224,7 +224,17 @@ import MorgenKern
         }
         let lokal = (bekannte ?? []).filter { Matrix.passt($0, text) }
         var server: [Matrix.Person] = []
-        do { server = try await m.personen(text); fehler = "" } catch { if lokal.isEmpty { fehler = error.localizedDescription } }
+        do {
+            server = try await m.personen(text)
+            // Wie Element: findet der Server den ganzen Namen nicht, die Namensteile einzeln suchen und wieder filtern
+            let woerter = text.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count >= 3 }
+            if server.isEmpty && woerter.count > 1 {
+                for w in woerter { server += ((try? await m.personen(w)) ?? []).filter { Matrix.passt($0, text) } }
+            }
+            fehler = ""
+        } catch { if lokal.isEmpty { fehler = error.localizedDescription } }
+        // Kennung direkt (Nummer oder @name:server): das Profil holen – findet auch, wen das Verzeichnis verschweigt
+        if let id = Matrix.kennung(text, ich: m.ich), !server.contains(where: { $0.id == id }), let p = await m.profil(id) { server.insert(p, at: 0) }
         for p in lokal where !p.bild.isEmpty && profile[p.id] == nil { profile[p.id] = p }
         var gesehen = Set<String>()
         return (lokal + server).filter { $0.id != m.ich && gesehen.insert($0.id).inserted }.sorted { $0.name.lowercased() < $1.name.lowercased() }
@@ -313,6 +323,19 @@ struct ChatListe: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { neu = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("Neuer Chat").disabled(!chat.angemeldet)
+            }
+        }
+        // Neuer Chat: schwebender Stift unten rechts (wie WhatsApp), in Liquid Glass
+        .overlay(alignment: .bottomTrailing) {
+            if chat.angemeldet {
+                Button { neu = true } label: {
+                    Image(systemName: "square.and.pencil").font(.title2.weight(.semibold)).foregroundStyle(.white)
+                        .frame(width: 58, height: 58).glasKnopf(.green, 29)
+                }
+                .buttonStyle(.plain)
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                .padding(.trailing, 20).padding(.bottom, 24)
+                .accessibilityLabel("Neuer Chat")
             }
         }
         .sheet(isPresented: $neu) { NeuerChat { id in neu = false; offen = id } }

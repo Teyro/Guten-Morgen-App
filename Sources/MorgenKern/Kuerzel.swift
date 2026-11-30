@@ -1,0 +1,56 @@
+import Foundation
+
+/// Kürzel-Tabelle: Kürzel → Name, für neue Kolleginnen und Kollegen. Angezeigt wird das Kürzel fett, der Rest des Namens normal:
+/// „STA“ + „Stake“ → **STA**ke. Liegt für alle Geräte (iOS, Android) in der Nextcloud der Schule.
+public enum Kuerzel {
+    public static let datei = "DammAPP/kuerzel.json"
+
+    /// Fett + Rest: passt der Name zum Kürzel („Stake“ beginnt mit „STA“), nur die fehlenden Buchstaben, sonst „ Name“
+    public static func teile(_ k: String, _ tabelle: [String: String]) -> (fett: String, rest: String) {
+        guard let name = name(k, tabelle) else { return (k, "") }
+        if name.count > k.count, name.lowercased().hasPrefix(k.lowercased()) { return (k, String(name.dropFirst(k.count))) }
+        return (k, " " + name)
+    }
+
+    public static func name(_ k: String, _ tabelle: [String: String]) -> String? {
+        let n = tabelle[k] ?? tabelle.first { $0.key.caseInsensitiveCompare(k) == .orderedSame }?.value
+        return n.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    }
+
+    public static func fett(_ k: String, _ tabelle: [String: String]) -> AttributedString {
+        let (f, r) = teile(k, tabelle)
+        var a = AttributedString(f)
+        a.inlinePresentationIntent = .stronglyEmphasized
+        return a + AttributedString(r)
+    }
+
+    /// Freier Text („Aufteilung 2a: STA, Mey“): jedes groß geschriebene Wort, das als Kürzel in der Tabelle steht, wird ergänzt.
+    /// Klein geschriebene Wörter („die“) bleiben, auch wenn es ein gleich lautendes Kürzel gibt.
+    public static func ersetzt(_ text: String, _ tabelle: [String: String]) -> AttributedString {
+        guard !tabelle.isEmpty, let re = try? NSRegularExpression(pattern: #"(?<![\p{L}])\p{L}{2,5}(?![\p{L}])"#) else { return AttributedString(text) }
+        let ns = text as NSString
+        var aus = AttributedString(), pos = 0
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let wort = ns.substring(with: m.range)
+            // „STA“ und „Sta“ gelten, „sta“ mitten im Satz nicht
+            let gross = wort == wort.uppercased() || wort == wort.prefix(1).uppercased() + wort.dropFirst().lowercased()
+            let treffer = tabelle[wort] != nil || (gross && name(wort, tabelle) != nil)
+            guard treffer else { continue }
+            aus += AttributedString(ns.substring(with: NSRange(location: pos, length: m.range.location - pos)))
+            aus += fett(wort, tabelle)
+            pos = m.range.location + m.range.length
+        }
+        return aus + AttributedString(ns.substring(from: pos))
+    }
+
+    /// Abgleich: beim ersten Mal werden eigene Einträge ergänzt (die der Nextcloud gewinnen), danach gilt die Nextcloud
+    public static func zusammen(nextcloud: [String: String], lokal: [String: String], ersterAbgleich: Bool) -> [String: String] {
+        ersterAbgleich ? nextcloud.merging(lokal) { n, _ in n } : nextcloud
+    }
+
+    public static func lesen(_ d: Data) -> [String: String] { (try? JSONDecoder().decode([String: String].self, from: d)) ?? [:] }
+    public static func daten(_ t: [String: String]) -> Data {
+        let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .prettyPrinted]
+        return (try? e.encode(t)) ?? Data("{}".utf8)
+    }
+}

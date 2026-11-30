@@ -40,6 +40,7 @@ final class Kern {
     var untisSucheHinweis = ""
     @ObservationIgnored private var untisSuche: Untis.Suche?
     @ObservationIgnored private var sicherungDaten: Data?
+    @ObservationIgnored private var sicherungLaeuft = false
     var untisFehler = ""
     var postStand: PostStand? { didSet { merke(postStand, "postStand") } }
     var postFehler = ""
@@ -274,6 +275,65 @@ final class Kern {
         }
     }
 
+    /// Untis-Sicherung vom iPhone (nur GutenMorgen): Mo–Fr einmal zwischen 5 und 7 Uhr komplett aus WebUntis lesen
+    /// und als Untis/untis-plan.json in die Nextcloud der Schule legen – alle Apps nehmen sie als Rückfall
+    func untisSicherungTaeglich() async {
+        let e = einstellungen, d = UserDefaults.standard
+        let eigen = e.untisAn && !e.untisLink.isEmpty && (!untisPasswort.isEmpty || !untisSchluessel.isEmpty || Untis.qr(e.untisLink) != nil)
+        guard !Marke.schule, !vorschau, !sicherungLaeuft, eigen, nextcloudBereit,
+              Untis.sicherungFaellig(zuletzt: d.string(forKey: "untisSicherungTag") ?? "") else { return }
+        sicherungLaeuft = true
+        // App geht in den Hintergrund: iOS gibt noch etwas Zeit, der Rest kommt im nächsten Lauf
+        let frist = UIApplication.shared.beginBackgroundTask(withName: "Untis-Sicherung")
+        defer { sicherungLaeuft = false; UIApplication.shared.endBackgroundTask(frist) }
+        do {
+            let daten = try await Untis.sicherungErstellen(link: e.untisLink, schule: e.untisSchule, benutzer: e.untisBenutzer, passwort: untisPasswort,
+                                                           schluessel: untisSchluessel.replacingOccurrences(of: " ", with: "").uppercased())
+            try await Nextcloud(server: e.nextcloudServer, benutzer: e.nextcloudBenutzer, passwort: nextcloudPasswort).ablegen("Untis/untis-plan.json", daten)
+            d.set(Zeit.iso(Date()), forKey: "untisSicherungTag")
+            sicherungDaten = daten
+            untisSicherungMeldung = "Zuletzt hochgeladen: " + Date().formatted(.dateTime.weekday().day().month().hour().minute())
+        } catch {
+            untisSicherungMeldung = "Letzter Versuch fehlgeschlagen: " + error.localizedDescription
+        }
+        d.set(untisSicherungMeldung, forKey: "untisSicherungMeldung")
+    }
+    var untisSicherungMeldung = UserDefaults.standard.string(forKey: "untisSicherungMeldung") ?? ""
+
+    // MARK: Kürzel-Tabelle (Nextcloud der Schule – gleich auf allen Geräten, auch Android)
+
+    private var schulCloud: Nextcloud { Nextcloud(server: einstellungen.nextcloudServer, benutzer: einstellungen.nextcloudBenutzer, passwort: nextcloudPasswort) }
+
+    /// Stand der Nextcloud; nil = nicht erreichbar (fehlt die Datei noch: leer)
+    private func kuerzelEntfernt() async -> [String: String]? {
+        do { return Kuerzel.lesen(try await schulCloud.laden(Kuerzel.datei)) }
+        catch { return error.localizedDescription.hasSuffix("fehlt.") ? [:] : nil }
+    }
+
+    func kuerzelAbgleichen() async {
+        guard nextcloudBereit, !vorschau, let entfernt = await kuerzelEntfernt() else { return }
+        let d = UserDefaults.standard
+        let erst = !d.bool(forKey: "kuerzelAbgeglichen")
+        let neu = Kuerzel.zusammen(nextcloud: entfernt, lokal: einstellungen.kollegium, ersterAbgleich: erst)
+        if neu != entfernt { guard (try? await schulCloud.ablegen(Kuerzel.datei, Kuerzel.daten(neu))) != nil else { return } }
+        d.set(true, forKey: "kuerzelAbgeglichen")
+        if neu != einstellungen.kollegium { einstellungen.kollegium = neu }
+    }
+
+    /// Eintrag setzen (name nil = löschen): sofort hier, dann in die Nextcloud
+    // shortcut: ohne Netz bleibt die Änderung nur hier und der nächste Abgleich holt den Stand der Nextcloud zurück – reicht, solange selten offline bearbeitet wird
+    func kuerzelAendern(_ k: String, name: String?) async {
+        let k = k.trimmingCharacters(in: .whitespaces), name = name?.trimmingCharacters(in: .whitespaces)
+        guard !k.isEmpty else { return }
+        einstellungen.kollegium[k] = name
+        guard nextcloudBereit, !vorschau else { return }
+        guard var t = await kuerzelEntfernt() else { meldung = "Nextcloud nicht erreichbar – die Änderung gilt erst nur hier."; return }
+        for alt in t.keys where alt.caseInsensitiveCompare(k) == .orderedSame { t[alt] = nil }
+        t[k] = name
+        do { try await schulCloud.ablegen(Kuerzel.datei, Kuerzel.daten(t)); einstellungen.kollegium = t }
+        catch { meldung = "Kürzel-Tabelle nicht gespeichert: " + error.localizedDescription }
+    }
+
     // MARK: Stundenpläne anderer
 
     /// Eigener Plan als Element (über das Kürzel)
@@ -368,6 +428,8 @@ final class Kern {
         laedt = true
         defer { laedt = false }
         await nextcloudNachruesten()
+        Task { await untisSicherungTaeglich() }
+        Task { await kuerzelAbgleichen() }
         if einstellungen.termine || einstellungen.erinnerungen { await kalender.erlauben() }
         let k = Zeit.kalender
         termine = einstellungen.termine ? kalender.termine(von: k.startOfDay(for: Date()), tage: 3) : []

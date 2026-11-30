@@ -127,6 +127,14 @@ public struct Matrix: Sendable {
         String(id.dropFirst(id.hasPrefix("@") ? 1 : 0).split(separator: ":").first ?? "")
     }
 
+    /// Eingabe als Kennung: „@name:server“ bleibt, eine Nummer oder ein Benutzername ohne Leerzeichen bekommt den eigenen Server
+    public static func kennung(_ text: String, ich: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.hasPrefix("@"), t.contains(":") { return t }
+        guard t.count >= 3, t.range(of: #"^[a-z0-9._=\-]+$"#, options: .regularExpression) != nil, let server = ich.split(separator: ":", maxSplits: 1).last, ich.contains(":") else { return nil }
+        return "@\(t):\(server)"
+    }
+
     // MARK: Netz
 
     static func anfrage(_ pfad: String, methode: String = "GET", token: String? = nil, koerper: [String: Any]? = nil, frist: TimeInterval = 30) async throws -> [String: Any] {

@@ -21,13 +21,7 @@ public extension Untis {
         init(_ s: Sitzung) { self.s = s }
 
         public static func oeffnen(link: String, schule: String = "", benutzer: String, passwort: String, schluessel: String = "") async throws -> Suche {
-            let q = qr(link)
-            guard let z = q.map({ (basis: $0.basis, schule: $0.schule) }) ?? server(url: link, schule: schule) else { throw Fehler.text("WebUntis ist nicht eingerichtet.") }
-            let s = try Sitzung(basis: z.basis, schule: z.schule)
-            let nutzer = (q?.benutzer).flatMap { $0.isEmpty ? nil : $0 } ?? benutzer.trimmingCharacters(in: .whitespaces)
-            let geheim = (q?.schluessel).flatMap { $0.isEmpty ? nil : $0 } ?? schluessel
-            if !geheim.isEmpty { _ = try await s.anmeldenMitSchluessel(benutzer: nutzer, schluessel: geheim) }
-            else { _ = try await s.rufe("authenticate", ["user": nutzer, "password": passwort, "client": "GutenMorgen"]) }
+            let s = try await Untis.oeffnen(link: link, schule: schule, benutzer: benutzer, passwort: passwort, schluessel: schluessel)
             let su = Suche(s)
             func liste(_ m: String, _ typ: Int) async -> [UntisElement] {
                 ((try? await s.rufe(m)) as? [[String: Any]] ?? []).compactMap { o in
