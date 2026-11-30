@@ -7,7 +7,7 @@ import FoundationNetworking
 /// und legt `Untis/untis-plan.json` in die Nextcloud der Schule. Nur GutenMorgen, werktags einmal zwischen 5 und 7 Uhr.
 public extension Untis {
     /// Anmelden mit Link/QR, Benutzer und Schlüssel (sonst Passwort)
-    static func oeffnen(link: String, schule: String, benutzer: String, passwort: String, schluessel: String) async throws -> Sitzung {
+    internal static func oeffnen(link: String, schule: String, benutzer: String, passwort: String, schluessel: String) async throws -> Sitzung {
         let q = qr(link)
         guard let z = q.map({ (basis: $0.basis, schule: $0.schule) }) ?? server(url: link, schule: schule) else { throw Fehler.text("WebUntis ist nicht eingerichtet.") }
         let s = try Sitzung(basis: z.basis, schule: z.schule)
