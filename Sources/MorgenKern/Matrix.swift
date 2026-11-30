@@ -127,6 +127,13 @@ public struct Matrix: Sendable {
         String(id.dropFirst(id.hasPrefix("@") ? 1 : 0).split(separator: ":").first ?? "")
     }
 
+    /// „Christian Normann-Admin“ → („Christian Normann“, true) – IServ hängt Admin-Konten „-Admin“ an
+    public static func ohneAdmin(_ name: String) -> (name: String, admin: Bool) {
+        let t = name.trimmingCharacters(in: .whitespaces)
+        guard let r = t.range(of: #"[\s-]+admin$"#, options: [.regularExpression, .caseInsensitive]), r.lowerBound > t.startIndex else { return (name, false) }
+        return (String(t[..<r.lowerBound]).trimmingCharacters(in: .whitespaces), true)
+    }
+
     /// Benutzername zum Anzeigen – nil, wenn es nur eine technische Kennung ist (UUID oder Nummer wie bei Schuldock)
     public static func lesbareKennung(_ id: String) -> String? {
         let l = lokal(id)

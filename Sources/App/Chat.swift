@@ -489,6 +489,7 @@ struct ChatRaum: View {
     @State private var dateiWahl = false
     @State private var sendet = false
     @State private var info = false
+    @State private var weiter: String?
     @Environment(\.colorScheme) private var schema
     @State private var text = ""
     @FocusState private var tippt: Bool
@@ -556,7 +557,9 @@ struct ChatRaum: View {
             }
         }
         .onAppear { if let r = raum { chat.gelesen(r) } }
-        .sheet(isPresented: $info) { if let r = raum { NavigationStack { ChatInfo(raum: r) } } }
+        .sheet(isPresented: $info) { if let r = raum { NavigationStack { ChatInfo(raum: r) { id in info = false; if id != r.id { weiter = id } } } } }
+        // aus den Mitgliedern heraus: Direktchat obendrauf öffnen
+        .navigationDestination(item: $weiter) { id in ChatRaum(raumID: id, farben: farben) }
         .quickLookPreview($vorschau)
         .photosPicker(isPresented: $fotoWahl, selection: $fotos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: fotos) { _, neu in guard !neu.isEmpty else { return }; let l = neu; fotos = []; Task { await fotosSenden(l) } }
@@ -786,51 +789,96 @@ struct ChatRaum: View {
 }
 
 /// Wer ist im Chat – mit Profilbild und, falls keins kommt, warum (Diagnose für fehlende Profilbilder)
+/// Mitglieder eines Chats: alle vom Chat-Server (nicht nur, wer zuletzt geschrieben hat), alphabetisch, mit Bild und Suche.
+/// Antippen öffnet den Direktchat. Die technischen Angaben stehen eingeklappt unten – für die Fehlersuche bei Profilbildern.
 struct ChatInfo: View {
     let raum: Matrix.Raum
+    var oeffne: (String) -> Void = { _ in }
     @State private var chat = ChatModell.shared
+    @State private var mitglieder: [Matrix.Person]?
+    @State private var suche = ""
+    @State private var technik = false
+    @State private var oeffnet: String?
     @State private var geprueft: [String: (Matrix.Person?, String)] = [:]
     @Environment(\.dismiss) private var schliessen
 
-    private var personen: [String] {
-        var l: [String] = []
-        for id in [raum.gegenueber, raum.einlader] + raum.helden + raum.nachrichten.reversed().map(\.absender) where !id.isEmpty && id != chat.ich && !l.contains(id) { l.append(id) }
-        return Array(l.prefix(30))
+    private var alle: [Matrix.Person] {
+        (mitglieder ?? []).filter { $0.id != chat.ich }
+            .map { p in Matrix.Person(id: p.id, name: p.name.isEmpty ? chat.name(von: p.id, in: raum) : p.name, bild: p.bild.isEmpty ? chat.bild(von: p.id, in: raum) : p.bild) }
+            .sorted { Matrix.ohneAdmin($0.name).name.localizedCaseInsensitiveCompare(Matrix.ohneAdmin($1.name).name) == .orderedAscending }
     }
 
     var body: some View {
+        let liste = suche.isEmpty ? alle : alle.filter { Matrix.passt($0, suche) }
         List {
             Section {
-                ForEach(personen, id: \.self) { id in
-                    let mxc = chat.bild(von: id, in: raum)
-                    VStack(alignment: .leading, spacing: 4) {
+                VStack(spacing: 8) {
+                    ChatBild(name: chat.listenName(raum), mxc: chat.listenBild(raum), gross: true).scaleEffect(1.4).padding(.vertical, 10)
+                    Text(chat.listenName(raum)).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+                    Text(mitglieder == nil ? "Mitglieder laden …" : raum.gruppe ? "\(alle.count + 1) Mitglieder" : "Direktchat").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            }
+            Section {
+                if mitglieder == nil { HStack { Spacer(); ProgressView(); Spacer() } }
+                ForEach(liste) { p in
+                    let (name, admin) = Matrix.ohneAdmin(p.name)
+                    Button {
+                        oeffnet = p.id
+                        Task { if let id = await chat.chat(mit: p) { oeffne(id) }; oeffnet = nil }
+                    } label: {
                         HStack(spacing: 12) {
-                            ChatBild(name: chat.name(von: id, in: raum), mxc: mxc, gross: true)
-                            VStack(alignment: .leading) {
-                                Text(chat.name(von: id, in: raum)).font(.headline)
-                                Text(id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            ChatBild(name: name, mxc: p.bild, gross: true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(name).font(.body.weight(.medium)).foregroundStyle(Color.primary)
+                                if let k = Matrix.lesbareKennung(p.id) { Text(k).font(.caption).foregroundStyle(.secondary) }
                             }
+                            Spacer()
+                            if admin { Text("Admin").font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 2).background(Color.secondary.opacity(0.15), in: Capsule()) }
+                            if oeffnet == p.id { ProgressView() } else { Image(systemName: "bubble.left").foregroundStyle(.tint) }
                         }
-                        Group {
-                            Text("Im Raum: " + ((raum.bilder[id] ?? "").isEmpty ? "kein Bild" : raum.bilder[id]!))
-                            if let g = geprueft[id] {
-                                Text("Profil: " + (g.0.map { $0.bild.isEmpty ? "kein Bild hinterlegt" : $0.bild } ?? "Fehler – \(g.1)"))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(oeffnet != nil)
+                    .accessibilityHint("Öffnet den Direktchat")
+                }
+                if mitglieder != nil && liste.isEmpty { Text(suche.isEmpty ? "Keine weiteren Mitglieder." : "Niemand gefunden.").foregroundStyle(.secondary) }
+                if !chat.fehler.isEmpty { Label(chat.fehler, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            } header: { if raum.gruppe { Text("Mitglieder") } }
+            Section {
+                DisclosureGroup("Technische Details", isExpanded: $technik) {
+                    ForEach(liste.prefix(30)) { p in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Matrix.ohneAdmin(p.name).name).font(.caption.weight(.semibold))
+                            Group {
+                                Text(p.id)
+                                Text("Im Raum: " + ((raum.bilder[p.id] ?? "").isEmpty ? "kein Bild" : raum.bilder[p.id]!))
+                                if let g = geprueft[p.id] { Text("Profil: " + (g.0.map { $0.bild.isEmpty ? "kein Bild hinterlegt" : $0.bild } ?? "Fehler – \(g.1)")) }
+                                if !p.bild.isEmpty, let f = chat.bildFehler[p.bild] { Text("Laden: \(f)").foregroundStyle(.orange) }
                             }
-                            if !mxc.isEmpty, let f = chat.bildFehler[mxc] { Text("Laden: \(f)").foregroundStyle(.orange) }
+                            .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                         }
-                        .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
-            } header: { Text(raum.gruppe ? "Personen" : "Direktchat") } footer: {
-                Text("Fehlt ein Profilbild, zeigt die Zeile darunter, ob der Chat-Server eins kennt. Ein Bildschirmfoto davon hilft bei der Fehlersuche.")
-            }
+                .onChange(of: technik) { _, an in
+                    guard an, let m = chat.matrixJetzt else { return }
+                    let ids = liste.prefix(30).map(\.id)
+                    Task { for id in ids { geprueft[id] = await m.profilMitFehler(id) } }
+                }
+            } footer: { Text("Nur für die Fehlersuche, z. B. wenn ein Profilbild fehlt.") }
         }
-        .navigationTitle(chat.listenName(raum))
+        .searchable(text: $suche, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Mitglied suchen")
+        .navigationTitle(raum.gruppe ? "Mitglieder" : "Info")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fertig") { schliessen() } } }
         .task {
             guard let m = chat.matrixJetzt else { return }
-            for id in personen { geprueft[id] = await m.profilMitFehler(id) }
+            // alle Mitglieder; klappt das nicht, wenigstens die aus dem Raum bekannten
+            if let l = try? await m.mitglieder(raum.id) { mitglieder = l; return }
+            var ids: [String] = []
+            for id in [raum.gegenueber, raum.einlader] + raum.helden + raum.nachrichten.map(\.absender) where !id.isEmpty && !ids.contains(id) { ids.append(id) }
+            mitglieder = ids.map { Matrix.Person(id: $0, name: chat.name(von: $0, in: raum), bild: chat.bild(von: $0, in: raum)) }
         }
     }
 }

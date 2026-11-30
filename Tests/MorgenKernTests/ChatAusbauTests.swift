@@ -270,3 +270,12 @@ final class FlurfunkNeuesTests: XCTestCase {
         XCTAssertFalse(Flurfunk.istPlanung("Christian Normann", Flurfunk.planer("Yvonne, Louise, Sonja")))
     }
 }
+
+final class MitgliederTests: XCTestCase {
+    func testAdmin() {
+        XCTAssertTrue(Matrix.ohneAdmin("Christian Normann-Admin") == ("Christian Normann", true))
+        XCTAssertTrue(Matrix.ohneAdmin("Jörn Westphal Admin") == ("Jörn Westphal", true))
+        XCTAssertTrue(Matrix.ohneAdmin("Viviane Haist") == ("Viviane Haist", false))
+        XCTAssertTrue(Matrix.ohneAdmin("Admin") == ("Admin", false))
+    }
+}
