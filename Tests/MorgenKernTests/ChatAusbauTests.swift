@@ -241,9 +241,32 @@ final class FlurfunkNeuesTests: XCTestCase {
         let h = [Flurfunk.Hinweis(id: "1", art: .krank, text: "Beutel hat sich krankgemeldet", wer: "Louise Khalaf", zeit: d),
                  Flurfunk.Hinweis(id: "2", art: .krank, text: "Kruse ist krank", wer: "A", zeit: d.addingTimeInterval(60)),
                  Flurfunk.Hinweis(id: "3", art: .vertretung, text: "Ich übernehme 2c in der 3. Std", wer: "B", zeit: d.addingTimeInterval(120))]
-        let n = Flurfunk.neues(h, fehlen: ["Kru"], kollegium: ["Kru": "Kruse"])
+        let n = Flurfunk.neues(h, fehlen: ["Kru"], kollegium: ["Kru": "Kruse", "Beu": "Beutel"], planer: ["Louise"])
         XCTAssertEqual(n.krank.map(\.person), ["Beutel", "Kruse"])
         XCTAssertEqual(n.nachtraeglich.map(\.person), ["Beutel"])
+        XCTAssertTrue(n.krank[0].vonPlanung)
+        XCTAssertTrue(n.krank[0].sicher)          // Planung + bekannt + „krankgemeldet“
         XCTAssertEqual(n.aenderungen.count, 1)
+    }
+
+    func testPlausibel() {
+        let d = Date()
+        func h(_ t: String, _ wer: String = "A", _ s: Double = 0) -> Flurfunk.Hinweis { Flurfunk.Hinweis(id: t, art: .krank, text: t, wer: wer, zeit: d.addingTimeInterval(s)) }
+        let k = ["Beu": "Beutel", "Kru": "Kruse"]
+        // unbekannter Name ohne Planung: übergangen; Rückfrage, morgen, Kinder: keine Meldung
+        XCTAssertTrue(Flurfunk.neues([h("Müller ist krank")], fehlen: [], kollegium: k).krank.isEmpty)
+        XCTAssertFalse(Flurfunk.neues([h("Müller ist krank", "Louise Khalaf")], fehlen: [], kollegium: k, planer: ["Louise"]).krank.isEmpty)
+        XCTAssertNil(Flurfunk.krankePerson("Ist Beutel heute krank?", absender: "A"))
+        XCTAssertNil(Flurfunk.krankePerson("Beutel ist morgen krank", absender: "A"))
+        XCTAssertNil(Flurfunk.krankePerson("In der 2c sind viele Kinder krank", absender: "A"))
+        XCTAssertEqual(Flurfunk.krankePerson("Mein Kind ist krank, ich bleibe zu Hause", absender: "Sonja Hoffmann"), "Sonja Hoffmann")
+        // wieder da hebt auf
+        let n = Flurfunk.neues([h("Beutel ist krank"), h("Beutel ist wieder da", "B", 60)], fehlen: [], kollegium: k)
+        XCTAssertTrue(n.krank.isEmpty); XCTAssertEqual(n.wiederDa, ["Beutel"])
+        // zweite Meldung bestätigt
+        let z = Flurfunk.neues([h("Kruse ist krank"), h("Kruse hat sich krankgemeldet", "Yvonne Muster", 60)], fehlen: [], kollegium: k, planer: ["Yvonne"])
+        XCTAssertEqual(z.krank.count, 1); XCTAssertTrue(z.krank[0].vonPlanung); XCTAssertTrue(z.krank[0].sicher)
+        XCTAssertTrue(Flurfunk.istPlanung("Louise Khalaf", Flurfunk.planer("Yvonne, Louise, Sonja")))
+        XCTAssertFalse(Flurfunk.istPlanung("Christian Normann", Flurfunk.planer("Yvonne, Louise, Sonja")))
     }
 }

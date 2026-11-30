@@ -856,6 +856,7 @@ struct EinstellungenAnsicht: View {
                 Toggle("Flurfunk für den Vertretungsplan nutzen", isOn: $k.einstellungen.flurfunk)
                 if kern.einstellungen.flurfunk {
                     HStack { Text("Chat"); Spacer(); TextField("Flurfunk", text: $k.einstellungen.flurfunkRaum).multilineTextAlignment(.trailing).autocorrectionDisabled() }
+                    HStack { Text("Vertretungsplanung"); Spacer(); TextField("Yvonne, Louise, Sonja", text: $k.einstellungen.flurfunkPlaner).multilineTextAlignment(.trailing).autocorrectionDisabled() }
                     NavigationLink { FlurfunkAuswertungAnsicht(kern: kern) } label: { Label("Letzte Wochen auswerten", systemImage: "wand.and.stars") }
                 }
             } header: { Text("Flurfunk · experimentell") } footer: { Text("Liest morgens den Flurfunk-Chat mit: Krankmeldungen, „Wer kann …?“, wer übernimmt und das Foto des Plans stehen dann im Vertretungsplan unter „Flurfunk heute“ – was dich (Kürzel, Name, deine Klassen) betrifft, steht oben. Bleibt alles auf dem Gerät.") }

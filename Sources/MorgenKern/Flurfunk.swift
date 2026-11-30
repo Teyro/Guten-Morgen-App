@@ -73,6 +73,8 @@ public enum Flurfunk {
         if let a = anhang, a.art == .bild || a.name.lowercased().hasSuffix(".pdf") { return .plan }
         if treffer(t, #"vertretungsplan|v-?plan|\bplan (ist|hängt|kommt)"#) { return .plan }
         if treffer(t, #"kann jemand|könnte jemand|wer kann|wer könnte|hat jemand|braucht jemand|suche (jemand|vertretung)|brauche (jemand|vertretung|hilfe)"#) { return .frage }
+        // „wieder da“ zählt mit, damit eine frühere Krankmeldung aufgehoben werden kann
+        if treffer(t, #"wieder\s+(da|gesund|fit)|doch\s+da|kommt\s+doch"#) { return .krank }
         if treffer(t, #"krank|erkrankt|\bfehle\b|fällt aus|bin (heute )?(nicht da|raus)|kann heute nicht|arzt|fieber|migräne|magen|bleibe? zu ?hause|kind ist krank|\bAU\b"#) { return .krank }
         if treffer(t, #"übernehm|vertret|spring\w* ein|mach(e)? ich|nehme ich|bin ich (drin|da)|gehe ich|aufgeteilt|aufteilen|zusammengelegt|tausch"#) { return .vertretung }
         return klassen(t).isEmpty && stunden(t).isEmpty ? nil : .info
@@ -172,23 +174,51 @@ public enum Flurfunk {
 
     // MARK: Neues aus dem Flurfunk
 
-    /// Wer ist krank? „Beutel hat sich krankgemeldet“, „Frau Kurz fällt heute aus“, „BEU krank“ → die genannte Person;
-    /// „bin krank“, „ich fehle heute“ → wer schreibt. nil, wenn niemand erkennbar ist.
-    public static func krankePerson(_ t: String, absender: String) -> String? {
-        let keinName: Set<String> = ["ich", "sie", "er", "es", "die", "der", "das", "wer", "heute", "morgen", "klasse", "kind", "mein", "meine", "unser",
-                                     "unsere", "jemand", "leider", "auch", "noch", "frau", "herr", "hallo", "guten", "liebe", "info", "kollege", "kollegin"]
-        let muster = #"(?:(?:frau|herr|fr\.|hr\.)\s+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+(?:ist|hat\s+sich|hat|fehlt|fällt|meldet\s+sich|bleibt|kommt)\b[^.!?\n]{0,30}?(?:krank|fehlt|aus\b|nicht)"#
-        if let re = try? NSRegularExpression(pattern: muster), let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
-           let r = Range(m.range(at: 1), in: t), !keinName.contains(t[r].lowercased()) {
-            return String(t[r])
+    static let keinName: Set<String> = ["ich", "sie", "er", "es", "die", "der", "das", "wer", "heute", "morgen", "klasse", "kind", "mein", "meine", "unser",
+                                        "unsere", "jemand", "leider", "auch", "noch", "frau", "herr", "hallo", "guten", "liebe", "info", "kollege", "kollegin",
+                                        "schüler", "schülerin", "mama", "papa", "mutter", "vater", "tochter", "sohn", "wir", "ihr", "man", "alle", "keiner"]
+    private static let verb = #"(?:ist|hat\s+sich|hat|fehlt|fällt|meldet\s+sich|bleibt|kommt)"#
+
+    private static func erster(_ muster: String, _ t: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: muster) else { return nil }
+        for m in re.matches(in: t, range: NSRange(t.startIndex..., in: t)) {
+            if let r = Range(m.range(at: 1), in: t), !keinName.contains(t[r].lowercased()) { return String(t[r]) }
         }
-        // Kürzel am Anfang: „BEU krank“
-        if let re = try? NSRegularExpression(pattern: #"^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöü]{1,3})\s*(?::|-|–)?\s*krank"#), let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
-           let r = Range(m.range(at: 1), in: t), !keinName.contains(t[r].lowercased()) {
-            return String(t[r])
-        }
-        if treffer(t, #"\b(ich|bin|mich|fehle|mir)\b"#) { return absender }
         return nil
+    }
+
+    /// Wer ist krank? „Beutel hat sich krankgemeldet“, „Frau Kurz fällt heute aus“, „BEU krank“ → die genannte Person;
+    /// „bin krank“, „ich fehle heute“ → wer schreibt. nil bei Fragen, anderen Tagen, Kindern oder wenn niemand erkennbar ist.
+    public static func krankePerson(_ t: String, absender: String) -> String? {
+        // Plausibilität: Rückfragen, andere Tage und Kinder sind keine Krankmeldung aus dem Kollegium
+        if t.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") { return nil }
+        if treffer(t, #"\b(morgen|gestern|nächste woche|übermorgen)\b"#) && !treffer(t, #"\bheute\b"#) { return nil }
+        if treffer(t, #"\b(kind(er)?|schüler(in|innen)?|tochter|sohn)\b[^.!?\n]{0,25}krank"#) && !treffer(t, #"\b(mein|meine)\s+(kind|tochter|sohn)\b"#) { return nil }
+        if treffer(t, #"\b(nicht\s+(mehr\s+)?krank|wieder\s+(da|gesund|fit)|doch\s+da)\b"#) { return nil }
+        if let p = erster(#"(?:(?:Frau|Herr|Fr\.|Hr\.)\s+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+"# + verb + #"\b[^.!?\n]{0,30}?(?:krank|fehlt|aus\b|nicht)"#, t) { return p }
+        if let p = erster(#"^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöü]{1,3})\s*(?::|-|–)?\s*krank"#, t) { return p }
+        // „mein Kind ist krank“ → wer schreibt fehlt (Kinderkrank)
+        if treffer(t, #"\b(ich|bin|mich|fehle|mir|mein(e)?\s+(kind|tochter|sohn))\b"#) { return absender }
+        return nil
+    }
+
+    /// „Beutel ist wieder da“, „Kurz kommt doch“ → wer wieder da ist (hebt eine frühere Krankmeldung auf)
+    public static func wiederDa(_ t: String, absender: String) -> String? {
+        guard treffer(t, #"\b(wieder\s+(da|gesund|fit)|doch\s+da|kommt\s+doch|nicht\s+(mehr\s+)?krank)\b"#) else { return nil }
+        return erster(#"([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+(?:ist|kommt|bin)\b"#, t) ?? (treffer(t, #"\b(ich|bin)\b"#) ? absender : nil)
+    }
+
+    /// Schreibt hier jemand aus der Vertretungsplanung? [planer] = Vornamen bzw. Namen („Yvonne, Louise, Sonja“)
+    public static func istPlanung(_ wer: String, _ planer: [String]) -> Bool {
+        let w = wer.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).map(String.init)
+        return planer.contains { p in
+            let t = p.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).map(String.init)
+            return !t.isEmpty && t.allSatisfy { w.contains($0) }
+        }
+    }
+
+    public static func planer(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// Steht [person] schon im Plan? Vergleich über Kürzel und Kürzel-Tabelle (Name → Kürzel)
@@ -200,32 +230,60 @@ public enum Flurfunk {
         }
     }
 
+    /// Kennen wir die Person? (Kürzel oder ein Namensteil aus der Kürzel-Tabelle)
+    public static func bekannt(_ person: String, kollegium: [String: String]) -> Bool {
+        let p = person.lowercased()
+        return kollegium.contains { k, n in k.lowercased() == p || n.lowercased().split(separator: " ").contains { $0 == Substring(p) } || n.lowercased() == p }
+    }
+
     public struct Neues: Sendable {
-        public struct Krank: Hashable, Sendable { public var person: String; public var zeit: Date; public var wer: String; public var imPlan: Bool; public var text: String }
-        /// Krankmeldungen von heute – nachträglich (nicht im Plan) zuerst
+        public struct Krank: Hashable, Sendable {
+            public var person: String; public var zeit: Date; public var wer: String; public var imPlan: Bool; public var text: String
+            /// von der Vertretungsplanung gemeldet oder bestätigt
+            public var vonPlanung = false
+            /// Gewicht 0…5: Planung +2, bekannte Person +1, selbst gemeldet +1, eindeutiges Wort („krankgemeldet“, „fällt aus“) +1
+            public var gewicht = 1
+            public var sicher: Bool { gewicht >= 3 }
+        }
         public var krank: [Krank] = []
-        /// Übernahmen, Tausch, Fragen nach Vertretung
+        public var wiederDa: [String] = []
         public var aenderungen: [Hinweis] = []
-        /// neuestes Foto/PDF des Plans
         public var plan: Hinweis?
         public var leer: Bool { krank.isEmpty && aenderungen.isEmpty && plan == nil }
         public var nachtraeglich: [Krank] { krank.filter { !$0.imPlan } }
     }
 
-    public static func neues(_ h: [Hinweis], fehlen: [String], kollegium: [String: String]) -> Neues {
+    public static func neues(_ h: [Hinweis], fehlen: [String], kollegium: [String: String], planer: [String] = []) -> Neues {
         var n = Neues()
-        var gesehen = Set<String>()
         for x in h.sorted(by: { $0.zeit < $1.zeit }) {
+            let planung = istPlanung(x.wer, planer)
+            if let p = wiederDa(x.text, absender: x.wer) {
+                n.krank.removeAll { $0.person.lowercased() == p.lowercased() }
+                n.wiederDa.append(p); continue
+            }
             switch x.art {
             case .krank:
-                guard let p = krankePerson(x.text, absender: x.wer), gesehen.insert(p.lowercased()).inserted else { continue }
-                n.krank.append(.init(person: p, zeit: x.zeit, wer: x.wer, imPlan: imPlan(p, fehlen: fehlen, kollegium: kollegium), text: x.text))
+                guard let p = krankePerson(x.text, absender: x.wer) else { continue }
+                let selbst = p == x.wer, kennt = bekannt(p, kollegium: kollegium)
+                // Plausibilität: mit Kürzel-Tabelle nur bekannte Namen – außer selbst gemeldet oder von der Planung
+                if !kollegium.isEmpty && !kennt && !selbst && !planung { continue }
+                var g = (planung ? 2 : 0) + (kennt ? 1 : 0) + (selbst ? 1 : 0)
+                if treffer(x.text, #"krankgemeldet|krank gemeldet|fällt\s+(heute\s+)?aus|ist\s+(heute\s+)?krank|bin\s+(heute\s+)?krank|\bAU\b"#) { g += 1 }
+                if let i = n.krank.firstIndex(where: { $0.person.lowercased() == p.lowercased() }) {
+                    // zweite Meldung zur selben Person: bestätigt (Planung zählt mit)
+                    n.krank[i].gewicht = min(5, max(n.krank[i].gewicht, g) + 1)
+                    if planung { n.krank[i].vonPlanung = true }
+                    continue
+                }
+                n.krank.append(.init(person: p, zeit: x.zeit, wer: x.wer, imPlan: imPlan(p, fehlen: fehlen, kollegium: kollegium), text: x.text,
+                                     vonPlanung: planung, gewicht: min(5, g)))
             case .vertretung, .frage: n.aenderungen.append(x)
             case .plan: n.plan = x
-            case .info: break
+            case .info: if planung { n.aenderungen.append(x) }   // Hinweise der Planung sind immer wichtig
             }
         }
-        n.krank.sort { ($0.imPlan ? 1 : 0, $0.zeit) < ($1.imPlan ? 1 : 0, $1.zeit) }
+        // nachträglich und sicher zuerst, dann nach Zeit
+        n.krank.sort { ($0.imPlan ? 1 : 0, -$0.gewicht, $0.zeit) < ($1.imPlan ? 1 : 0, -$1.gewicht, $1.zeit) }
         return n
     }
 

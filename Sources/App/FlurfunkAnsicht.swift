@@ -42,14 +42,14 @@ import MorgenKern
     }
 
     /// Mo–Fr 7:30–9:30 der letzten [wochen] Wochen auswerten
-    func auswerten(_ kern: Kern, wochen: Int = 4) async {
+    func auswerten(_ kern: Kern, wochen: Int = 9) async {
         let e = kern.einstellungen
         guard !laedt else { return }
         laedt = true; defer { laedt = false }
         do {
             guard let m = try await ChatModell.shared.anmelden(kern) else { fehler = ChatModell.shared.fehler; return }
             let bis = Zeit.kalender.date(byAdding: .day, value: -7 * wochen, to: Date()) ?? Date()
-            let r = try await Flurfunk.verlauf(m, raum: try await raum(m, e.flurfunkRaum), bis: bis, max: 80)
+            let r = try await Flurfunk.verlauf(m, raum: try await raum(m, e.flurfunkRaum), bis: bis, max: 200)
             let i = ich(e)
             let h = Flurfunk.hinweise(r, kuerzel: i.kuerzel, namen: i.namen, klassen: i.klassen)
             auswertung = Flurfunk.auswerten(h, nachrichten: r.nachrichten.filter { Flurfunk.imFenster($0.zeit) }.count)
@@ -62,6 +62,7 @@ import MorgenKern
 struct FlurfunkZeile: View {
     let h: Flurfunk.Hinweis
     var datum = false
+    var planung = false
     @State private var vorschau: URL?
 
     var body: some View {
@@ -69,6 +70,7 @@ struct FlurfunkZeile: View {
             HStack(spacing: 6) {
                 Text(h.art.symbol)
                 Text(h.art.name).font(.subheadline.weight(.semibold))
+                if planung { Text("Planung").font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 2).background(Color.purple, in: Capsule()) }
                 if h.meins { Text("betrifft dich").font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 2).background(Color.red, in: Capsule()) }
                 Spacer()
                 Text(datum ? h.zeit.formatted(.dateTime.weekday(.abbreviated).day().month(.twoDigits).hour().minute()) : h.zeit.formatted(date: .omitted, time: .shortened))
@@ -105,7 +107,7 @@ struct FlurfunkHeute: View {
             // was mich betrifft zuerst, sonst neueste oben
             ForEach(f.heute.sorted { ($0.meins ? 1 : 0, $0.zeit) > ($1.meins ? 1 : 0, $1.zeit) }) { FlurfunkZeile(h: $0) }
         } header: { Text("Flurfunk – ganzer Verlauf heute") } footer: {
-            Text("Aus dem Chat „\(kern.einstellungen.flurfunkRaum)“ gelesen und nach einfachen Regeln sortiert – kann sich irren. Der Vertretungsplan bleibt verbindlich.")
+            Text("Aus dem Chat „\(kern.einstellungen.flurfunkRaum)“ gelesen und nach Regeln sortiert – Nachrichten der Vertretungsplanung zählen mehr, unbekannte Namen werden übergangen. Kann sich irren; der Vertretungsplan bleibt verbindlich.")
         }
         .task { await f.heuteLaden(kern) }
     }
@@ -120,7 +122,7 @@ struct FlurfunkAuswertungAnsicht: View {
         List {
             Section {
                 Button { Task { await f.auswerten(kern) } } label: {
-                    HStack { Label("Letzte 4 Wochen auswerten", systemImage: "wand.and.stars"); Spacer(); if f.laedt { ProgressView() } }
+                    HStack { Label("Letzte zwei Monate auswerten", systemImage: "wand.and.stars"); Spacer(); if f.laedt { ProgressView() } }
                 }
                 .disabled(f.laedt)
                 if !f.fehler.isEmpty { Label(f.fehler, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
@@ -148,7 +150,7 @@ struct FlurfunkAuswertungAnsicht: View {
 
 extension FlurfunkModell {
     func neues(_ kern: Kern) -> Flurfunk.Neues {
-        Flurfunk.neues(heute, fehlen: kern.vertretung?.fehlen ?? [], kollegium: kern.einstellungen.kollegium)
+        Flurfunk.neues(heute, fehlen: kern.vertretung?.fehlen ?? [], kollegium: kern.einstellungen.kollegium, planer: Flurfunk.planer(kern.einstellungen.flurfunkPlaner))
     }
 }
 
@@ -201,7 +203,8 @@ struct FlurfunkNeues: View {
                         Text("🤒").font(.title3)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(Kuerzel.ersetzt(k.person, kern.einstellungen.kollegium)).font(.body.weight(.semibold))
-                            Text("\(k.zeit.formatted(date: .omitted, time: .shortened)) · \(k.wer)").font(.caption).foregroundStyle(.secondary)
+                            Text("\(k.zeit.formatted(date: .omitted, time: .shortened)) · \(k.wer)" + (k.vonPlanung ? " · Vertretungsplanung" : "") + (k.sicher ? "" : " · unsicher"))
+                                .font(.caption).foregroundStyle(k.sicher ? Color.secondary : Color.orange)
                         }
                         Spacer()
                         Text(k.imPlan ? "steht im Plan" : "nach dem Plan")
@@ -209,7 +212,8 @@ struct FlurfunkNeues: View {
                             .padding(.horizontal, 8).padding(.vertical, 3).background(k.imPlan ? Color.secondary.opacity(0.15) : Color.orange, in: Capsule())
                     }
                 }
-                ForEach(n.aenderungen) { FlurfunkZeile(h: $0) }
+                ForEach(n.aenderungen) { FlurfunkZeile(h: $0, planung: Flurfunk.istPlanung($0.wer, Flurfunk.planer(kern.einstellungen.flurfunkPlaner))) }
+                if !n.wiederDa.isEmpty { Label("Wieder da: " + n.wiederDa.joined(separator: ", "), systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 if let p = n.plan { FlurfunkZeile(h: p) }
             } header: { Text("Neues aus dem Flurfunk") } footer: {
                 Text("„Nach dem Plan“: im Flurfunk krankgemeldet, steht aber (noch) nicht im Vertretungsplan.")
