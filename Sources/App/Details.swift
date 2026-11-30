@@ -289,7 +289,7 @@ struct VertretungAnsicht: View {
                     }
                     ForEach(p.hinweise, id: \.self) { h in Label { Text(Kuerzel.ersetzt(h, e.kollegium)) } icon: { Image(systemName: "exclamationmark.bubble.fill") } }
                 }
-                if e.flurfunk { FlurfunkHeute(kern: kern) }
+                if e.flurfunk { FlurfunkNeues(kern: kern); FlurfunkHeute(kern: kern) }
                 if !p.alleHinweise.isEmpty {
                     Section("Wichtig (für alle)") { ForEach(p.alleHinweise, id: \.self) { Text(Kuerzel.ersetzt($0, e.kollegium)).font(.callout) } }
                 }

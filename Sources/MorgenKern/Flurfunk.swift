@@ -170,6 +170,65 @@ public enum Flurfunk {
         return gefunden
     }
 
+    // MARK: Neues aus dem Flurfunk
+
+    /// Wer ist krank? „Beutel hat sich krankgemeldet“, „Frau Kurz fällt heute aus“, „BEU krank“ → die genannte Person;
+    /// „bin krank“, „ich fehle heute“ → wer schreibt. nil, wenn niemand erkennbar ist.
+    public static func krankePerson(_ t: String, absender: String) -> String? {
+        let keinName: Set<String> = ["ich", "sie", "er", "es", "die", "der", "das", "wer", "heute", "morgen", "klasse", "kind", "mein", "meine", "unser",
+                                     "unsere", "jemand", "leider", "auch", "noch", "frau", "herr", "hallo", "guten", "liebe", "info", "kollege", "kollegin"]
+        let muster = #"(?:(?:frau|herr|fr\.|hr\.)\s+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+(?:ist|hat\s+sich|hat|fehlt|fällt|meldet\s+sich|bleibt|kommt)\b[^.!?\n]{0,30}?(?:krank|fehlt|aus\b|nicht)"#
+        if let re = try? NSRegularExpression(pattern: muster), let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
+           let r = Range(m.range(at: 1), in: t), !keinName.contains(t[r].lowercased()) {
+            return String(t[r])
+        }
+        // Kürzel am Anfang: „BEU krank“
+        if let re = try? NSRegularExpression(pattern: #"^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöü]{1,3})\s*(?::|-|–)?\s*krank"#), let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
+           let r = Range(m.range(at: 1), in: t), !keinName.contains(t[r].lowercased()) {
+            return String(t[r])
+        }
+        if treffer(t, #"\b(ich|bin|mich|fehle|mir)\b"#) { return absender }
+        return nil
+    }
+
+    /// Steht [person] schon im Plan? Vergleich über Kürzel und Kürzel-Tabelle (Name → Kürzel)
+    public static func imPlan(_ person: String, fehlen: [String], kollegium: [String: String]) -> Bool {
+        let p = person.lowercased()
+        return fehlen.contains { k in
+            let n = (Kuerzel.name(k, kollegium) ?? "").lowercased()
+            return k.lowercased() == p || n.split(separator: " ").contains { $0 == Substring(p) } || (!n.isEmpty && n == p)
+        }
+    }
+
+    public struct Neues: Sendable {
+        public struct Krank: Hashable, Sendable { public var person: String; public var zeit: Date; public var wer: String; public var imPlan: Bool; public var text: String }
+        /// Krankmeldungen von heute – nachträglich (nicht im Plan) zuerst
+        public var krank: [Krank] = []
+        /// Übernahmen, Tausch, Fragen nach Vertretung
+        public var aenderungen: [Hinweis] = []
+        /// neuestes Foto/PDF des Plans
+        public var plan: Hinweis?
+        public var leer: Bool { krank.isEmpty && aenderungen.isEmpty && plan == nil }
+        public var nachtraeglich: [Krank] { krank.filter { !$0.imPlan } }
+    }
+
+    public static func neues(_ h: [Hinweis], fehlen: [String], kollegium: [String: String]) -> Neues {
+        var n = Neues()
+        var gesehen = Set<String>()
+        for x in h.sorted(by: { $0.zeit < $1.zeit }) {
+            switch x.art {
+            case .krank:
+                guard let p = krankePerson(x.text, absender: x.wer), gesehen.insert(p.lowercased()).inserted else { continue }
+                n.krank.append(.init(person: p, zeit: x.zeit, wer: x.wer, imPlan: imPlan(p, fehlen: fehlen, kollegium: kollegium), text: x.text))
+            case .vertretung, .frage: n.aenderungen.append(x)
+            case .plan: n.plan = x
+            case .info: break
+            }
+        }
+        n.krank.sort { ($0.imPlan ? 1 : 0, $0.zeit) < ($1.imPlan ? 1 : 0, $1.zeit) }
+        return n
+    }
+
     /// Hinweise aus einem geladenen Raum (Zeitfenster, ohne Plauderei), neueste zuletzt
     public static func hinweise(_ r: Matrix.Raum, fenster: Bool = true, kuerzel: [String], namen: [String], klassen: [String]) -> [Hinweis] {
         r.nachrichten.filter { !fenster || imFenster($0.zeit) }

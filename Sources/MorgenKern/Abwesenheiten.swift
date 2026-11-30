@@ -20,7 +20,9 @@ public struct Abwesenheit: Codable, Hashable, Sendable {
 public struct AbwesenheitenStand: Codable, Hashable, Sendable {
     public var eintraege: [Abwesenheit]
     public var stand: Date
-    public init(eintraege: [Abwesenheit], stand: Date = Date()) { self.eintraege = eintraege; self.stand = stand }
+    /// Spaltenköpfe der Quelle – zur Diagnose, falls die Meldezeit fehlt
+    public var spalten: [String]?
+    public init(eintraege: [Abwesenheit], stand: Date = Date(), spalten: [String]? = nil) { self.eintraege = eintraege; self.stand = stand; self.spalten = spalten }
 }
 
 public enum Abwesenheiten {
@@ -35,7 +37,10 @@ public enum Abwesenheiten {
 
     /// Laden: bekannte Quelle direkt, sonst erkunden. Rückgabe mit (ggf. neuer) Quelle zum Merken.
     public static func laden(_ s: IServ, quelle: IServQuelle?) async throws -> (AbwesenheitenStand, IServQuelle) {
-        if let q = quelle, let l = lesen(try await s.lade(q), spalten: q.spalten) { return (AbwesenheitenStand(eintraege: imFenster(l)), q) }
+        if let q = quelle {
+            let seite = try await s.lade(q)
+            if let l = lesen(seite, spalten: q.spalten) { return (AbwesenheitenStand(eintraege: imFenster(l), spalten: kopf(seite, spalten: q.spalten)), q) }
+        }
         guard let (q, l) = try await s.erkunde(muster: modulMuster, kandidaten: modulKandidaten, lesen: { lesen($0, spalten: $1) }) else {
             throw IServFehler.nichtGefunden("Abwesenheiten-Daten nicht gefunden.")
         }
@@ -69,14 +74,44 @@ public enum Abwesenheiten {
         return t.isEmpty ? nil : t
     }
 
+    /// Spaltenköpfe einer Quelle (JSON: aus der Modulseite, CSV: erste Zeile, HTML: erste Tabellenzeile)
+    public static func kopf(_ s: IServ.Seite, spalten: [String]) -> [String] {
+        if !spalten.isEmpty { return spalten }
+        let body = s.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let z = HTML.csv(body).first, z.count > 1, !body.hasPrefix("<") { return z }
+        return HTML.tabellen(body).first?.first?.zellen ?? []
+    }
+
+    /// Spalte mit dem Zeitpunkt der Meldung: „Erstellt am“, nicht „Erstellt von“ – bevorzugt eine, in der Uhrzeiten stehen
+    static func meldeIndex(_ kopf: [String], _ zeilen: [[String]], ausser: Int?) -> Int? {
+        let kandidaten = kopf.indices.filter { i in
+            i != ausser && kopf[i].range(of: meldeSpalte, options: [.regularExpression, .caseInsensitive]) != nil
+                && kopf[i].range(of: #"\bvon\b|durch|\bby\b|benutzer|person|name"#, options: [.regularExpression, .caseInsensitive]) == nil
+        }
+        return kandidaten.first { i in zeilen.dropFirst().prefix(30).contains { i < $0.count && $0[i].range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil } }
+            ?? kandidaten.first
+    }
+
+    /// Beginn der Abwesenheit – nie die Spalte der Meldung („Erstellt von“, „Meldezeit“)
+    static func vonSpalte(_ kopf: [String], _ m: String) -> Int? {
+        kopf.firstIndex { $0.range(of: m, options: .regularExpression) != nil && $0.range(of: meldeSpalte, options: .regularExpression) == nil }
+    }
+
+    /// Zu spät gemeldet: am ersten Fehltag ab [grenze] („06:30“) oder erst danach – vorher (auch am Vorabend) ist in Ordnung
+    public static func zuSpaet(_ a: Abwesenheit, grenze: String = "06:30") -> Bool {
+        guard let g = a.gemeldet, g.count >= 16 else { return false }
+        let tag = String(g.prefix(10)), uhr = String(g.suffix(5))
+        return tag > a.von || (tag == a.von && uhr >= grenze)
+    }
+
     /// Tabelle (erste Zeile = Kopf) mit Spalten Name/Klasse/Von/Bis/Art
     static func ausTabelle(_ zeilen: [[String]]) -> [Abwesenheit]? {
         guard zeilen.count >= 2 else { return nil }
         let kopf = zeilen[0].map { $0.lowercased() }
         func sp(_ m: String) -> Int? { kopf.firstIndex { $0.range(of: m, options: .regularExpression) != nil } }
-        guard let sName = sp("name|schüler|schueler|kind"), let sVon = sp("von|beginn|start|datum|zeitraum|zeit|tag") else { return nil }
+        guard let sName = sp("name|schüler|schueler|kind"), let sVon = vonSpalte(kopf, "von|beginn|start|datum|zeitraum|zeit|tag") else { return nil }
         let sKlasse = sp("klasse|lerngruppe"), sBis = sp("bis|ende"), sArt = sp("art|grund|typ|status|kategorie"), sStd = sp("stunde")
-        let sGem = sp(meldeSpalte).flatMap { $0 == sVon ? nil : $0 }
+        let sGem = meldeIndex(zeilen[0], zeilen, ausser: sVon)
         return zeilen.dropFirst().compactMap { z -> Abwesenheit? in
             guard z.count > max(sName, sVon) else { return nil }
             let daten = HTML.alle(#"(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?)"#, z[sVon])
@@ -94,9 +129,9 @@ public enum Abwesenheiten {
         guard let kopf = zeilen.first?.map({ $0.lowercased() }) else { return nil }
         func sp(_ m: String) -> Int? { kopf.firstIndex { $0.range(of: m, options: .regularExpression) != nil } }
         let sVor = sp("^vorname"), sNach = sp("^nachname|^familienname"), sName = sp("name|schüler|schueler")
-        guard sName != nil || sNach != nil, let sVon = sp("von|beginn|start|zeitraum|abwesenheitszeit|datum") else { return nil }
+        guard sName != nil || sNach != nil, let sVon = vonSpalte(kopf, "von|beginn|start|zeitraum|abwesenheitszeit|datum") else { return nil }
         let sKlasse = sp("klasse|lerngruppe"), sBis = sp("bis|ende"), sArt = sp("art|grund|typ|status|kategorie|entschuldig"), sStd = sp("stunde")
-        let sGem = sp(meldeSpalte).flatMap { $0 == sVon ? nil : $0 }
+        let sGem = meldeIndex(zeilen[0], zeilen, ausser: sVon)
         func f(_ z: [String], _ i: Int?) -> String { i.map { $0 < z.count ? z[$0] : "" } ?? "" }
         return zeilen.dropFirst().compactMap { z -> Abwesenheit? in
             let daten = HTML.alle(#"(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?|\d{4}-\d{2}-\d{2})"#, f(z, sVon))

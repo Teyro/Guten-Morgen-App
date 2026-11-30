@@ -206,3 +206,44 @@ final class IpaTests: XCTestCase {
         XCTAssertEqual(Marke.ipa(Array(d.prefix(2)), schule: false), "b")
     }
 }
+
+final class MeldezeitTests: XCTestCase {
+    func testErstelltAmStattVon() {
+        let csv = "Nachname;Vorname;Klasse;Beginn;Ende;Grund;Erstellt von;Erstellt am\nMuster;Mia;2a;30.11.2026;30.11.2026;krank;Eltern Muster;30.11.2026 07:12\nTest;Tom;2b;30.11.2026;01.12.2026;krank;Eltern Test;29.11.2026 19:40\n"
+        let l = Abwesenheiten.ausCSV(csv)!
+        XCTAssertEqual(l.count, 2)
+        XCTAssertEqual(l[0].gemeldet, "2026-11-30T07:12")
+        XCTAssertEqual(l[0].von, "2026-11-30")
+        XCTAssertTrue(Abwesenheiten.zuSpaet(l[0]))
+        XCTAssertFalse(Abwesenheiten.zuSpaet(l[1]))   // am Vorabend gemeldet
+    }
+
+    func testRegel() {
+        var a = Abwesenheit(name: "x", klasse: "", von: "2026-11-30", bis: "2026-11-30", art: "krank", gemeldet: "2026-11-30T06:29")
+        XCTAssertFalse(Abwesenheiten.zuSpaet(a))
+        a.gemeldet = "2026-11-30T06:30"; XCTAssertTrue(Abwesenheiten.zuSpaet(a))
+        a.gemeldet = "2026-12-01T06:00"; XCTAssertTrue(Abwesenheiten.zuSpaet(a))   // erst nach dem ersten Fehltag
+        a.gemeldet = nil; XCTAssertFalse(Abwesenheiten.zuSpaet(a))
+    }
+}
+
+final class FlurfunkNeuesTests: XCTestCase {
+    func testKrankePerson() {
+        XCTAssertEqual(Flurfunk.krankePerson("Beutel hat sich krankgemeldet", absender: "Louise Khalaf"), "Beutel")
+        XCTAssertEqual(Flurfunk.krankePerson("Frau Kurz fällt heute aus, bitte 2c aufteilen", absender: "X"), "Kurz")
+        XCTAssertEqual(Flurfunk.krankePerson("BEU krank", absender: "X"), "BEU")
+        XCTAssertEqual(Flurfunk.krankePerson("Ich bin leider krank", absender: "Sonja Hoffmann"), "Sonja Hoffmann")
+        XCTAssertEqual(Flurfunk.krankePerson("Die 3b ist heute krank zuhause?", absender: "X"), nil)
+    }
+
+    func testNeues() {
+        let d = Date()
+        let h = [Flurfunk.Hinweis(id: "1", art: .krank, text: "Beutel hat sich krankgemeldet", wer: "Louise Khalaf", zeit: d),
+                 Flurfunk.Hinweis(id: "2", art: .krank, text: "Kruse ist krank", wer: "A", zeit: d.addingTimeInterval(60)),
+                 Flurfunk.Hinweis(id: "3", art: .vertretung, text: "Ich übernehme 2c in der 3. Std", wer: "B", zeit: d.addingTimeInterval(120))]
+        let n = Flurfunk.neues(h, fehlen: ["Kru"], kollegium: ["Kru": "Kruse"])
+        XCTAssertEqual(n.krank.map(\.person), ["Beutel", "Kruse"])
+        XCTAssertEqual(n.nachtraeglich.map(\.person), ["Beutel"])
+        XCTAssertEqual(n.aenderungen.count, 1)
+    }
+}

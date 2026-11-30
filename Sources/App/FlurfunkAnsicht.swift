@@ -104,7 +104,7 @@ struct FlurfunkHeute: View {
             if !f.laedt && f.fehler.isEmpty && f.heute.isEmpty { Text("Heute noch nichts Wichtiges im Flurfunk.").foregroundStyle(.secondary) }
             // was mich betrifft zuerst, sonst neueste oben
             ForEach(f.heute.sorted { ($0.meins ? 1 : 0, $0.zeit) > ($1.meins ? 1 : 0, $1.zeit) }) { FlurfunkZeile(h: $0) }
-        } header: { Text("Flurfunk heute · experimentell") } footer: {
+        } header: { Text("Flurfunk – ganzer Verlauf heute") } footer: {
             Text("Aus dem Chat „\(kern.einstellungen.flurfunkRaum)“ gelesen und nach einfachen Regeln sortiert – kann sich irren. Der Vertretungsplan bleibt verbindlich.")
         }
         .task { await f.heuteLaden(kern) }
@@ -143,5 +143,77 @@ struct FlurfunkAuswertungAnsicht: View {
             }
         }
         .navigationTitle("Flurfunk-Auswertung")
+    }
+}
+
+extension FlurfunkModell {
+    func neues(_ kern: Kern) -> Flurfunk.Neues {
+        Flurfunk.neues(heute, fehlen: kern.vertretung?.fehlen ?? [], kollegium: kern.einstellungen.kollegium)
+    }
+}
+
+/// „Neues aus dem Flurfunk“ – kurz auf der Startseite unter dem Vertretungsplan: wer sich nach dem Plan krankgemeldet hat, was sich geändert hat
+struct FlurfunkKurz: View {
+    let kern: Kern
+    @State private var f = FlurfunkModell.shared
+
+    var body: some View {
+        let n = f.neues(kern)
+        Group {
+            if !n.nachtraeglich.isEmpty || !n.aenderungen.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Neues aus dem Flurfunk", systemImage: "antenna.radiowaves.left.and.right").font(.footnote.weight(.semibold)).foregroundStyle(.orange)
+                    ForEach(n.nachtraeglich, id: \.self) { k in
+                        HStack(spacing: 6) {
+                            Text("🤒")
+                            Text(Kuerzel.ersetzt(k.person, kern.einstellungen.kollegium)).font(.callout.weight(.semibold))
+                            Text("krank · " + k.zeit.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(n.aenderungen.suffix(3)) { h in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(h.art.symbol)
+                            Text(h.text).font(.caption).lineLimit(2)
+                            Spacer(minLength: 0)
+                            Text(h.zeit.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else { Color.clear.frame(height: 0) }   // damit .task auch ohne Inhalt läuft
+        }
+        .task { if f.stand.map({ Date().timeIntervalSince($0) > 300 }) ?? true { await f.heuteLaden(kern) } }
+    }
+}
+
+/// Im Vertretungsplan: aufgeräumte Übersicht über dem ganzen Verlauf
+struct FlurfunkNeues: View {
+    let kern: Kern
+    @State private var f = FlurfunkModell.shared
+
+    var body: some View {
+        let n = f.neues(kern)
+        if !n.leer {
+            Section {
+                ForEach(n.krank, id: \.self) { k in
+                    HStack(spacing: 10) {
+                        Text("🤒").font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Kuerzel.ersetzt(k.person, kern.einstellungen.kollegium)).font(.body.weight(.semibold))
+                            Text("\(k.zeit.formatted(date: .omitted, time: .shortened)) · \(k.wer)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(k.imPlan ? "steht im Plan" : "nach dem Plan")
+                            .font(.caption2.weight(.bold)).foregroundStyle(k.imPlan ? Color.secondary : Color.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3).background(k.imPlan ? Color.secondary.opacity(0.15) : Color.orange, in: Capsule())
+                    }
+                }
+                ForEach(n.aenderungen) { FlurfunkZeile(h: $0) }
+                if let p = n.plan { FlurfunkZeile(h: p) }
+            } header: { Text("Neues aus dem Flurfunk") } footer: {
+                Text("„Nach dem Plan“: im Flurfunk krankgemeldet, steht aber (noch) nicht im Vertretungsplan.")
+            }
+        }
     }
 }

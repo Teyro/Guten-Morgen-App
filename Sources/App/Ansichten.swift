@@ -473,6 +473,7 @@ struct SchuleKarte: View {
                     }
                     ForEach(p.hinweise, id: \.self) { h in Label { Text(Kuerzel.ersetzt(h, kern.einstellungen.kollegium)) } icon: { Image(systemName: "exclamationmark.bubble.fill") }.font(.callout).foregroundStyle(.secondary) }
                     if !p.fehlen.isEmpty { Text(AttributedString("Es fehlen: ") + Kuerzel.ersetzt(p.fehlen.joined(separator: ", "), kern.einstellungen.kollegium)).font(.caption).foregroundStyle(.secondary) }
+                    if kern.einstellungen.flurfunk { FlurfunkKurz(kern: kern) }
                 } else if !kern.vertretungFehler.isEmpty {
                     Label(kern.vertretungFehler, systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.secondary)
                 }

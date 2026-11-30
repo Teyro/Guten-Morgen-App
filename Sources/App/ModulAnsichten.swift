@@ -32,6 +32,14 @@ struct AbwesendAnsicht: View {
             if !std.isEmpty { Section("Einzelne Stunden") { ForEach(std, id: \.self) { zeile($0, ziel, grau: false) } } }
             if !grau.isEmpty { Section("Ausgegraut – zählt nicht") { ForEach(grau, id: \.self) { zeile($0, ziel, grau: true) } } }
             if let s = kern.abwesend?.stand { Text("Stand " + s.uhrzeit).font(.caption).foregroundStyle(.secondary).listRowBackground(Color.clear) }
+            // Meldezeit: liefert IServ sie nicht mit, steht hier, welche Spalten es gibt (für die Fehlersuche)
+            if !liste.isEmpty && liste.allSatisfy({ $0.gemeldet == nil }) {
+                Section {
+                    Text("IServ liefert in diesem Export keine Uhrzeit der Meldung – deshalb fehlt „gemeldet um …“ und die Markierung ab 6:30 Uhr.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let sp = kern.abwesend?.spalten, !sp.isEmpty { Text("Spalten: " + sp.joined(separator: " · ")).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
+                } header: { Text("Meldezeit") }
+            }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -50,7 +58,13 @@ struct AbwesendAnsicht: View {
                 Text(art.emoji).font(.title3).opacity(grau ? 0.4 : 1)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(a.name).font(.body.weight(.semibold)).foregroundStyle(grau ? Color.secondary : Color.primary)
-                    Text([a.klasse, art.wort, Abwesenheiten.zeitText(a, ziel: ziel), Abwesenheiten.gemeldetText(a) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                    Text([a.klasse, art.wort, Abwesenheiten.zeitText(a, ziel: ziel)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                    // Regel der Schule: Krankmeldung bis 6:30 Uhr – später rot
+                    if let g = Abwesenheiten.gemeldetText(a) {
+                        let spaet = Abwesenheiten.zuSpaet(a)
+                        Label(spaet ? g + " – nach 6:30" : g, systemImage: spaet ? "exclamationmark.circle.fill" : "clock")
+                            .font(.caption.weight(spaet ? .semibold : .regular)).foregroundStyle(spaet ? Color.red : Color.secondary)
+                    }
                 }
                 Spacer()
                 Image(systemName: grau ? "eye.slash" : "eye").foregroundStyle(.tertiary)
