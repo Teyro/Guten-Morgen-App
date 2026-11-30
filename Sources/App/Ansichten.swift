@@ -176,6 +176,15 @@ struct HauptAnsicht: View {
                     if kern.laedt { ProgressView().controlSize(.small) }
                 }
                 .font(.headline).foregroundStyle(.secondary)
+                // neue Version auf GitHub: antippen lädt die passende IPA (danach in Signulous signieren)
+                if let v = kern.updateNeu, let l = kern.updateLink {
+                    Link(destination: l) {
+                        Label("Update \(v) verfügbar", systemImage: "arrow.down.circle.fill")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 5).glasKnopf(.blue, 14)
+                    }
+                    .accessibilityHint("Lädt die neue IPA von GitHub")
+                }
                 // klein und unaufdringlich: Stand der Daten, Warnsymbol, wenn eine Quelle nicht geklappt hat
                 if let z = kern.zuletzt {
                     let fehler = kern.quellenFehler

@@ -153,17 +153,19 @@ final class KuerzelTests: XCTestCase {
     let t = ["STA": "Stake", "MEY": "Meyer", "KÖ": "Frau Köhler"]
 
     func testTeile() {
-        XCTAssertEqual(Kuerzel.teile("STA", t).rest, "ke")
-        XCTAssertEqual(Kuerzel.teile("Sta", t).rest, "ke")
-        XCTAssertEqual(Kuerzel.teile("KÖ", t).rest, " Frau Köhler")
-        XCTAssertEqual(Kuerzel.teile("XY", t).rest, "")
+        XCTAssertTrue(Kuerzel.teile("STA", t) == ("", "Sta", "ke"))          // Schreibweise aus dem Namen, nicht STAke
+        XCTAssertTrue(Kuerzel.teile("Sta", t) == ("", "Sta", "ke"))
+        XCTAssertTrue(Kuerzel.teile("KÖ", t) == ("Frau ", "Kö", "hler"))
+        XCTAssertTrue(Kuerzel.teile("HO", ["HO": "Sonja Hoffmann"]) == ("Sonja ", "Ho", "ffmann"))
+        XCTAssertTrue(Kuerzel.teile("XY", ["XY": "Anna Berg"]) == ("", "XY", " (Anna Berg)"))
+        XCTAssertTrue(Kuerzel.teile("AB", t) == ("", "AB", ""))
     }
 
     func testErsetzt() {
         let a = Kuerzel.ersetzt("Aufteilung 2a: STA, Mey und die Sta-Gruppe", t)
-        XCTAssertEqual(String(a.characters), "Aufteilung 2a: STAke, Meyer und die Stake-Gruppe")
+        XCTAssertEqual(String(a.characters), "Aufteilung 2a: Stake, Meyer und die Stake-Gruppe")
         let fett = a.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(a[$0.range].characters) }
-        XCTAssertEqual(fett, ["STA", "Mey", "Sta"])
+        XCTAssertEqual(fett, ["Sta", "Mey", "Sta"])
         XCTAssertEqual(String(Kuerzel.ersetzt("die sta", t).characters), "die sta")
     }
 
@@ -193,5 +195,14 @@ final class KennungTests: XCTestCase {
         XCTAssertEqual(Matrix.kennung("@a.b:x.de", ich: "@99:s5586.schuldock.de"), "@a.b:x.de")
         XCTAssertNil(Matrix.kennung("Johanna Griese", ich: "@99:s5586.schuldock.de"))
         XCTAssertNil(Matrix.kennung("ab", ich: "@99:s5586.schuldock.de"))
+    }
+}
+
+final class IpaTests: XCTestCase {
+    func testIpa() {
+        let d = [("DammAPP-iOS-1.ipa", "a"), ("GutenMorgen-iOS-1.ipa", "b"), ("GutenMorgen-iOS-mit-Uhr-1.ipa", "c"), ("x.txt", "d")].map { (name: $0.0, url: $0.1) }
+        XCTAssertEqual(Marke.ipa(d, schule: true), "a")
+        XCTAssertEqual(Marke.ipa(d, schule: false), "c")
+        XCTAssertEqual(Marke.ipa(Array(d.prefix(2)), schule: false), "b")
     }
 }

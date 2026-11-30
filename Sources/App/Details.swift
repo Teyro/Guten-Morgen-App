@@ -346,9 +346,10 @@ struct VertretungAnsicht: View {
 
     private func kollege(_ k: String, _ e: MorgenEinstellungen) -> some View {
         HStack {
+            // der ganze Name steht schon da (Kürzel-Teil fett); dahinter das Kürzel klein, wie es im Plan steht
             Text(Kuerzel.fett(k, e.kollegium))
             Spacer()
-            Text(Kuerzel.name(k, e.kollegium) ?? "").foregroundStyle(.secondary)
+            if Kuerzel.name(k, e.kollegium) != nil { Text(k).font(.caption.monospaced()).foregroundStyle(.secondary) }
         }
     }
 }

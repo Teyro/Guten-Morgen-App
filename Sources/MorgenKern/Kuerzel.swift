@@ -1,15 +1,25 @@
 import Foundation
 
 /// Kürzel-Tabelle: Kürzel → Name, für neue Kolleginnen und Kollegen. Angezeigt wird das Kürzel fett, der Rest des Namens normal:
-/// „STA“ + „Stake“ → **STA**ke. Liegt für alle Geräte (iOS, Android) in der Nextcloud der Schule.
+/// „STA“ + „Stake“ → **Sta**ke. Liegt für alle Geräte (iOS, Android) in der Nextcloud der Schule.
 public enum Kuerzel {
     public static let datei = "DammAPP/kuerzel.json"
 
-    /// Fett + Rest: passt der Name zum Kürzel („Stake“ beginnt mit „STA“), nur die fehlenden Buchstaben, sonst „ Name“
-    public static func teile(_ k: String, _ tabelle: [String: String]) -> (fett: String, rest: String) {
-        guard let name = name(k, tabelle) else { return (k, "") }
-        if name.count > k.count, name.lowercased().hasPrefix(k.lowercased()) { return (k, String(name.dropFirst(k.count))) }
-        return (k, " " + name)
+    /// Name in normaler Schreibweise, fett der Teil, der zum Kürzel passt: „STA“ + „Stake“ → **Sta**ke,
+    /// „HO“ + „Sonja Hoffmann“ → Sonja **Ho**ffmann (Anfang des Nachnamens zuerst). Passt nichts: **HO** (Sonja Hoffmann)
+    public static func teile(_ k: String, _ tabelle: [String: String]) -> (vor: String, fett: String, nach: String) {
+        guard let name = name(k, tabelle) else { return ("", k, "") }
+        let ns = name as NSString
+        // Wortanfänge, der letzte (Nachname) zuerst
+        var anfaenge: [Int] = []
+        for i in 0..<ns.length where i == 0 || " -".contains(ns.substring(with: NSRange(location: i - 1, length: 1))) { anfaenge.append(i) }
+        for i in anfaenge.reversed() where i + (k as NSString).length <= ns.length {
+            let stueck = ns.substring(with: NSRange(location: i, length: (k as NSString).length))
+            if stueck.caseInsensitiveCompare(k) == .orderedSame {
+                return (ns.substring(to: i), stueck, ns.substring(from: i + (k as NSString).length))
+            }
+        }
+        return ("", k, " (\(name))")
     }
 
     public static func name(_ k: String, _ tabelle: [String: String]) -> String? {
@@ -18,10 +28,10 @@ public enum Kuerzel {
     }
 
     public static func fett(_ k: String, _ tabelle: [String: String]) -> AttributedString {
-        let (f, r) = teile(k, tabelle)
+        let (v, f, n) = teile(k, tabelle)
         var a = AttributedString(f)
         a.inlinePresentationIntent = .stronglyEmphasized
-        return a + AttributedString(r)
+        return AttributedString(v) + a + AttributedString(n)
     }
 
     // einmal gebaut – die Ansicht ruft ersetzt() bei jedem Neuzeichnen auf

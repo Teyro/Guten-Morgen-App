@@ -274,6 +274,12 @@ public struct MorgenEinstellungen: Codable, Hashable, Sendable {
 public enum Marke {
     public static let schule = (Bundle.main.bundleIdentifier ?? "").hasPrefix("de.teyro.dammapp")
     public static let name = schule ? "DammAPP" : "GutenMorgen"
+    /// Welche IPA aus dem GitHub-Release: DammAPP → „DammAPP-iOS-…“, GutenMorgen → die mit der Uhr (Watch-App), sonst die ohne
+    public static func ipa(_ dateien: [(name: String, url: String)], schule: Bool = Marke.schule) -> String? {
+        let ipas = dateien.filter { $0.name.hasSuffix(".ipa") }
+        if schule { return ipas.first { $0.name.hasPrefix("DammAPP") }?.url }
+        return (ipas.first { $0.name.hasPrefix("GutenMorgen") && $0.name.contains("Uhr") } ?? ipas.first { $0.name.hasPrefix("GutenMorgen") })?.url
+    }
     /// URL-Schema für Widget-Links und Mitteilungen (zwei Apps auf einem Gerät dürfen sich nicht in die Quere kommen)
     public static let schema = schule ? "dammapp" : "gutenmorgen"
     public static func link(_ ziel: String) -> String { "\(schema)://\(ziel)" }

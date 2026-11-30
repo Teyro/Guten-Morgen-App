@@ -672,20 +672,39 @@ final class Kern {
         await updateSuchen()
     }
 
-    /// Neue Version? Höchstens alle 6 Stunden auf GitHub nachsehen und einmal melden
-    var updateNeu: String?
-    func updateSuchen() async {
-        guard !vorschau, Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: "updateGesucht") > 6 * 3600 else { return }
+    /// Neue Version? Höchstens alle 6 Stunden auf GitHub nachsehen und einmal melden. Gemerkt wird sie über den Neustart hinaus,
+    /// bis die App selbst so neu ist – der Hinweis oben auf der Startseite bleibt also stehen.
+    nonisolated static let eigeneVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    var updateNeu: String? = Kern.gemerktesUpdate().map(\.version)
+    var updateLink: URL? = Kern.gemerktesUpdate().map(\.link)
+
+    nonisolated private static func gemerktesUpdate() -> (version: String, link: URL)? {
+        let d = UserDefaults.standard
+        guard let v = d.string(forKey: "updateVersion"), v.compare(eigeneVersion, options: .numeric) == .orderedDescending,
+              let l = d.string(forKey: "updateLink").flatMap(URL.init(string:)) else { return nil }
+        return (v, l)
+    }
+
+    func updateSuchen(erzwingen: Bool = false) async {
+        guard !vorschau, erzwingen || Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: "updateGesucht") > 6 * 3600 else { return }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "updateGesucht")
         var r = URLRequest(url: URL(string: "https://api.github.com/repos/Teyro/Guten-Morgen-App/releases/latest")!, timeoutInterval: 20)
         r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         guard let (d, _) = try? await URLSession.shared.data(for: r), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               let tag = (o["tag_name"] as? String)?.replacingOccurrences(of: "v", with: "") else { return }
-        let ich = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        guard tag.compare(ich, options: .numeric) == .orderedDescending else { updateNeu = nil; return }
-        updateNeu = tag
-        Melder.neueVersion(tag)
+        guard tag.compare(Kern.eigeneVersion, options: .numeric) == .orderedDescending else { updateNeu = nil; updateLink = nil; return }
+        // die passende IPA direkt: GutenMorgen mit Uhr bzw. DammAPP – sonst die Release-Seite
+        let dateien = (o["assets"] as? [[String: Any]] ?? []).compactMap { a -> (name: String, url: String)? in
+            guard let n = a["name"] as? String, let u = a["browser_download_url"] as? String else { return nil }
+            return (n, u)
+        }
+        let link = Marke.ipa(dateien).flatMap(URL.init(string:))
+            ?? URL(string: o["html_url"] as? String ?? "https://github.com/Teyro/Guten-Morgen-App/releases/latest")!
+        updateNeu = tag; updateLink = link
+        UserDefaults.standard.set(tag, forKey: "updateVersion"); UserDefaults.standard.set(link.absoluteString, forKey: "updateLink")
+        Melder.neueVersion(tag, link: link.absoluteString)
     }
+
 
     /// Edupool verbinden: Code holen, Freigabeseite öffnen, dann abholen (bis bestätigt oder abgelaufen)
     func edupoolVerbinden(oeffne: (URL) -> Void) async {

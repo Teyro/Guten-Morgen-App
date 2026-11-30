@@ -124,12 +124,11 @@ enum Melder {
     }
 
     /// Neue Version auf GitHub: einmal je Version melden (Tippen öffnet die Release-Seite mit der IPA)
-    static func neueVersion(_ v: String) {
+    static func neueVersion(_ v: String, link: String = "https://github.com/Teyro/Guten-Morgen-App/releases/latest") {
         let d = UserDefaults.standard
         guard d.string(forKey: "updateGemeldet") != v else { return }
         d.set(v, forKey: "updateGemeldet")
-        melde(id: "update-\(v)", titel: "\(Marke.name) \(v) ist da", text: "Tippen öffnet die neue IPA – in Signulous neu signieren und installieren.",
-              link: "https://github.com/Teyro/Guten-Morgen-App/releases/latest")
+        melde(id: "update-\(v)", titel: "\(Marke.name) \(v) ist da", text: "Tippen lädt die neue IPA – in Signulous neu signieren und installieren.", link: link)
     }
 
     static func erlauben() async -> Bool {
