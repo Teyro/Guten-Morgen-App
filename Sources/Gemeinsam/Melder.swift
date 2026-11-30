@@ -67,11 +67,19 @@ enum Melder {
         let erstes = g.string(forKey: "chatWeiter") == nil
         g.set(j["next_batch"] as? String, forKey: "chatWeiter")
         var namen = g.dictionary(forKey: "chatNamen") as? [String: String] ?? [:]
-        let neu = ChatMelden.neue(j, ich: m.ich, namen: &namen)
+        var neu = ChatMelden.neue(j, ich: m.ich, namen: &namen)
         g.set(namen, forKey: "chatNamen")
+        // Name fehlt (nur die Kennung, z. B. „0bdc933b-…“): Anzeigenamen nachfragen und merken
+        var personen = g.dictionary(forKey: "chatPersonen") as? [String: String] ?? [:]
+        for i in neu.indices where neu[i].nameFehlt {
+            if let p = personen[neu[i].von] { neu[i].absender = p; continue }
+            if let p = await m.profil(neu[i].von), p.name != Matrix.lokal(neu[i].von) { personen[neu[i].von] = p.name; neu[i].absender = p.name }
+        }
+        g.set(personen, forKey: "chatPersonen")
         guard !erstes, !neu.isEmpty else { return } // beim ersten Mal nur merken
         if ChatMelden.art(frei: frei, hier: hier, zuhause: e.zuhauseOrt) == .sofort {
-            for n in neu { melde(id: "chat-\(n.id)", titel: n.raum, text: (n.raum == n.absender ? "" : "\(n.absender): ") + n.text, link: Marke.link("chat")) }
+            // Gruppenchat: Vorname als Untertitel (fett), darunter die Nachricht
+            for n in neu { melde(id: "chat-\(n.id)", titel: n.raum, untertitel: n.raum == n.absender ? "" : ChatMelden.vorname(n.absender), text: n.text, link: Marke.link("chat")) }
             return
         }
         var gesammelt = g.dictionary(forKey: "chatGesammelt") as? [String: Int] ?? [:]
@@ -102,11 +110,12 @@ enum Melder {
     /// Gleiche Eingabe → gleiche Zahl in App und Widget (hashValue ist je Prozess anders) – gleiche Mitteilung ersetzt sich
     private static func stabil(_ s: String) -> UInt64 { s.utf8.reduce(5381) { ($0 << 5) &+ $0 &+ UInt64($1) } }
 
-    private static func melde(id: String, titel: String, text: String, link: String, dringend: Bool = false) {
+    private static func melde(id: String, titel: String, untertitel: String = "", text: String, link: String, dringend: Bool = false) {
         let c = UNMutableNotificationContent()
         // zeitkritisch: durchbricht Fokus und Zusammenfassung (braucht das Recht „Time Sensitive“; fehlt es, kommt sie normal)
         if dringend { c.interruptionLevel = .timeSensitive }
         c.title = titel
+        c.subtitle = untertitel
         c.body = text
         c.sound = .default
         c.userInfo = ["link": link]

@@ -16,6 +16,14 @@ public enum ChatMelden {
 
     public struct Neu: Equatable, Sendable {
         public var id: String, raum: String, absender: String, text: String
+        /// Kennung des Absenders – Folge-Syncs bringen den Namen oft nicht mit, dann steht in [absender] nur die Kennung
+        public var von: String = ""
+        public var nameFehlt: Bool { absender == Matrix.lokal(von) }
+    }
+
+    /// „Louise Khalaf“ → „Louise“; „Eltern von Mia Muster“ bleibt ganz
+    public static func vorname(_ name: String) -> String {
+        name.lowercased().hasPrefix("eltern") ? name : String(name.split(separator: " ").first ?? Substring(name))
     }
 
     /// Neue Nachrichten anderer aus einem /sync ab [seit]; [namen] = bekannte Raumnamen (Folge-Syncs liefern sie nicht mit)
@@ -24,7 +32,7 @@ public enum ChatMelden {
         for r in Matrix.einarbeiten(j, in: [], ich: ich).raeume {
             if r.name != "Chat" { namen[r.id] = r.name }
             for n in r.nachrichten where n.absender != ich {
-                neu.append(Neu(id: n.id, raum: namen[r.id] ?? r.name, absender: r.name(von: n.absender), text: n.text))
+                neu.append(Neu(id: n.id, raum: namen[r.id] ?? r.name, absender: r.name(von: n.absender), text: n.text, von: n.absender))
             }
         }
         return neu
