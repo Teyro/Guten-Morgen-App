@@ -51,8 +51,9 @@ public extension Untis {
             return ((try? await s.rufe("getTimetable", ["options": o])) as? [[String: Any]] ?? []).map(sicherungStunde)
         }
         var pk: [String: Any] = [:], pl: [String: Any] = [:], stunden = 0
-        for kl in klassen { let p = await plan(1, zahl(kl, "id")); stunden += p.count; pk[text(kl, "name")] = p }
-        for l in lehrer { pl[text(l, "name")] = await plan(2, zahl(l, "id")) }
+        // kleine Pause je Abruf, damit WebUntis die vielen Anfragen nicht drosselt (wie im Exporter)
+        for kl in klassen { let p = await plan(1, zahl(kl, "id")); stunden += p.count; pk[text(kl, "name")] = p; try? await Task.sleep(for: .milliseconds(60)) }
+        for l in lehrer { pl[text(l, "name")] = await plan(2, zahl(l, "id")); try? await Task.sleep(for: .milliseconds(60)) }
         // Schutz: lieber nichts hochladen als eine leere Sicherung über die gute legen
         guard !klassen.isEmpty, stunden > 0 else { throw Fehler.text("WebUntis lieferte keine Stunden – Sicherung nicht überschrieben.") }
 

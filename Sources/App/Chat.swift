@@ -217,8 +217,12 @@ import MorgenKern
     func personen(_ text: String) async -> [Matrix.Person] {
         guard let m = matrix else { return [] }
         if bekannte == nil {
-            var alle: [Matrix.Person] = []
-            for r in raeume where !r.einladung { alle += (try? await m.mitglieder(r.id)) ?? [] }
+            // alle Chats gleichzeitig – nacheinander dauerte das bei vielen Chats mehrere Sekunden
+            let ids = raeume.filter { !$0.einladung }.map(\.id)
+            let alle = await withTaskGroup(of: [Matrix.Person].self) { g in
+                for id in ids { g.addTask { (try? await m.mitglieder(id)) ?? [] } }
+                return await g.reduce(into: [Matrix.Person]()) { $0 += $1 }
+            }
             var gesehen = Set<String>()
             if !alle.isEmpty { bekannte = alle.filter { gesehen.insert($0.id).inserted } }
         }

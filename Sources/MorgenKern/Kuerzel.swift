@@ -24,10 +24,13 @@ public enum Kuerzel {
         return a + AttributedString(r)
     }
 
+    // einmal gebaut – die Ansicht ruft ersetzt() bei jedem Neuzeichnen auf
+    nonisolated(unsafe) private static let wort = try? NSRegularExpression(pattern: #"(?<![\p{L}])\p{L}{2,5}(?![\p{L}])"#)
+
     /// Freier Text („Aufteilung 2a: STA, Mey“): jedes groß geschriebene Wort, das als Kürzel in der Tabelle steht, wird ergänzt.
     /// Klein geschriebene Wörter („die“) bleiben, auch wenn es ein gleich lautendes Kürzel gibt.
     public static func ersetzt(_ text: String, _ tabelle: [String: String]) -> AttributedString {
-        guard !tabelle.isEmpty, let re = try? NSRegularExpression(pattern: #"(?<![\p{L}])\p{L}{2,5}(?![\p{L}])"#) else { return AttributedString(text) }
+        guard !tabelle.isEmpty, let re = wort else { return AttributedString(text) }
         let ns = text as NSString
         var aus = AttributedString(), pos = 0
         for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {

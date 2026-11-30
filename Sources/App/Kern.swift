@@ -284,8 +284,10 @@ final class Kern {
               Untis.sicherungFaellig(zuletzt: d.string(forKey: "untisSicherungTag") ?? "") else { return }
         sicherungLaeuft = true
         // App geht in den Hintergrund: iOS gibt noch etwas Zeit, der Rest kommt im nächsten Lauf
-        let frist = UIApplication.shared.beginBackgroundTask(withName: "Untis-Sicherung")
-        defer { sicherungLaeuft = false; UIApplication.shared.endBackgroundTask(frist) }
+        // Ohne Ablauf-Handler würde iOS die App beenden, wenn die Zeit vorher abläuft
+        let frist = Frist()
+        frist.id = UIApplication.shared.beginBackgroundTask(withName: "Untis-Sicherung") { MainActor.assumeIsolated { frist.ende() } }
+        defer { sicherungLaeuft = false; frist.ende() }
         do {
             let daten = try await Untis.sicherungErstellen(link: e.untisLink, schule: e.untisSchule, benutzer: e.untisBenutzer, passwort: untisPasswort,
                                                            schluessel: untisSchluessel.replacingOccurrences(of: " ", with: "").uppercased())
@@ -299,6 +301,10 @@ final class Kern {
         d.set(untisSicherungMeldung, forKey: "untisSicherungMeldung")
     }
     var untisSicherungMeldung = UserDefaults.standard.string(forKey: "untisSicherungMeldung") ?? ""
+    @MainActor final class Frist {
+        var id = UIBackgroundTaskIdentifier.invalid
+        func ende() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+    }
 
     // MARK: Kürzel-Tabelle (Nextcloud der Schule – gleich auf allen Geräten, auch Android)
 
