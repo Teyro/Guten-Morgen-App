@@ -127,6 +127,12 @@ public struct Matrix: Sendable {
         String(id.dropFirst(id.hasPrefix("@") ? 1 : 0).split(separator: ":").first ?? "")
     }
 
+    /// Benutzername zum Anzeigen – nil, wenn es nur eine technische Kennung ist (UUID oder Nummer wie bei Schuldock)
+    public static func lesbareKennung(_ id: String) -> String? {
+        let l = lokal(id)
+        return l.range(of: #"^([0-9a-f]{8}-[0-9a-f-]{20,}|[0-9]+)$"#, options: [.regularExpression, .caseInsensitive]) == nil ? l : nil
+    }
+
     /// Eingabe als Kennung: „@name:server“ bleibt, eine Nummer oder ein Benutzername ohne Leerzeichen bekommt den eigenen Server
     public static func kennung(_ text: String, ich: String) -> String? {
         let t = text.trimmingCharacters(in: .whitespaces).lowercased()

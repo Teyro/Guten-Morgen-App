@@ -397,13 +397,15 @@ struct NeuerChat: View {
                         HStack(spacing: 12) {
                             ChatBild(name: p.name, mxc: p.bild, gross: true)
                             VStack(alignment: .leading) {
-                                Text(p.name).font(.headline).foregroundStyle(.primary)
-                                Text(Matrix.lokal(p.id)).font(.caption).foregroundStyle(.secondary)
+                                Text(p.name).font(.headline).foregroundStyle(Color.primary)
+                                if let k = Matrix.lesbareKennung(p.id) { Text(k).font(.caption).foregroundStyle(.secondary) }
                             }
                             Spacer()
-                            if oeffnet == p.id { ProgressView() }
+                            if oeffnet == p.id { ProgressView() } else { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                         }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .disabled(oeffnet != nil)
                 }
                 if !sucht && treffer.isEmpty && suche.count >= 2 {
