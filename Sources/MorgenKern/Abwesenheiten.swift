@@ -213,7 +213,7 @@ public enum Abwesenheiten {
         let g = Dictionary(grouping: l) { gruppe($0, zuordnung) }
         func rang(_ n: String) -> (Int, String) {
             if n == ohneZuordnung { return (3, n) }
-            if n.range(of: #"^d"#, options: .regularExpression) != nil { return (0, n) }
+            if n.range(of: #"^\d"#, options: .regularExpression) != nil { return (0, n) }
             if n.lowercased().hasPrefix("lehr") { return (1, n) }
             return (2, n)
         }
