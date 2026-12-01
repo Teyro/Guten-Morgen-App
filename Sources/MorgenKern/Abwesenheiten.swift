@@ -197,6 +197,32 @@ public enum Abwesenheiten {
 
     /// Wer fehlt am Zieltag: Filter nach Klassen (leer = alle), dieselbe Person nur einmal, ganztägig zuerst, dann Art und Name
     /// Ausgegraut? (Name steht in [aus], ohne Groß/Klein und Leerzeichen am Rand)
+    /// Schlüssel für die Zuordnung von Hand
+    public static func gruppenSchluessel(_ a: Abwesenheit) -> String { a.name.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    /// Gruppe eines Eintrags: von Hand zugeordnet, sonst die Klasse aus IServ, sonst „Ohne Zuordnung“
+    public static func gruppe(_ a: Abwesenheit, _ zuordnung: [String: String]) -> String {
+        if let g = zuordnung[gruppenSchluessel(a)], !g.isEmpty { return g }
+        let k = a.klasse.trimmingCharacters(in: .whitespaces)
+        return k.isEmpty ? ohneZuordnung : k
+    }
+    public static let ohneZuordnung = "Ohne Zuordnung"
+
+    /// Nach Gruppen sortiert: Klassen in natürlicher Reihenfolge (2a, 2b, 10a), dann Lehrkräfte und Sonstiges, „Ohne Zuordnung“ zuletzt
+    public static func gruppiert(_ l: [Abwesenheit], _ zuordnung: [String: String]) -> [(gruppe: String, eintraege: [Abwesenheit])] {
+        let g = Dictionary(grouping: l) { gruppe($0, zuordnung) }
+        func rang(_ n: String) -> (Int, String) {
+            if n == ohneZuordnung { return (3, n) }
+            if n.range(of: #"^d"#, options: .regularExpression) != nil { return (0, n) }
+            if n.lowercased().hasPrefix("lehr") { return (1, n) }
+            return (2, n)
+        }
+        return g.keys.sorted { a, b in
+            let (x, y) = (rang(a), rang(b))
+            return x.0 != y.0 ? x.0 < y.0 : x.1.localizedStandardCompare(y.1) == .orderedAscending
+        }.map { ($0, g[$0]!.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) }
+    }
+
     public static func ausgegraut(_ a: Abwesenheit, _ aus: [String]) -> Bool {
         let n = a.name.trimmingCharacters(in: .whitespaces).lowercased()
         return aus.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == n }
@@ -258,5 +284,67 @@ public enum Abwesenheiten {
     public static func kurzName(_ n: String) -> String {
         let t = n.split(separator: " ")
         return t.count > 1 ? "\(t[0]) \(t.last!.prefix(1))." : n
+    }
+}
+
+// MARK: Meldezeit aus den Detailseiten („Erstellt am 30.11.2026 05:46“) – der Export enthält sie nicht
+
+public extension Abwesenheiten {
+    /// Was eine Detailseite verrät; einmal gelesen, wird sie gemerkt (die Erstellzeit ändert sich nie)
+    struct Detail: Codable, Hashable, Sendable {
+        public var name: String
+        public var von: String
+        public var gemeldet: String?
+        public init(name: String, von: String, gemeldet: String?) { self.name = name; self.von = von; self.gemeldet = gemeldet }
+    }
+
+    /// Links auf einzelne Abwesenheiten (…/absence/123, …/show/abc-…) aus einer Liste, einer Datenantwort oder einem Skript
+    static func detailLinks(_ body: String, von: String) -> [String] {
+        let muster = #"(?:href=["']|["'])((?:https?://[^"'\s<>]+)?/iserv/[^"'\s<>]*(?:absence|abwesen)[^"'\s<>]*/(?:show/|view/|detail/)?[0-9a-f-]{1,40})/?["']"#
+        var gesehen = Set<String>()
+        let body = body.replacingOccurrences(of: "\\/", with: "/")   // JSON schreibt \/ statt /
+        return HTML.alle(muster, body).map { HTML.absolut(HTML.entities($0).replacingOccurrences(of: "\\/", with: "/"), von: von) }
+            .filter { !IServ.aendert($0) && $0.range(of: #"export|csv|\.json"#, options: [.regularExpression, .caseInsensitive]) == nil && gesehen.insert($0).inserted }
+    }
+
+    /// Text direkt nach einer Beschriftung („Erstellt am“ → „30.11.2026 05:46“) – egal ob dt/dd, th/td, label/div
+    static func wert(nach beschriftung: String, _ html: String) -> String? {
+        guard let r = html.range(of: #">\s*"# + beschriftung + #"\s*:?\s*<"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let rest = String(html[r.upperBound...].prefix(3000))
+        for t in HTML.alle(#">([^<]+)<"#, ">" + rest) {
+            let w = HTML.entities(t).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !w.isEmpty { return w }
+        }
+        return nil
+    }
+
+    /// Detailseite lesen: Name, erster Tag, Meldezeit („Erstellt am“, sonst „Erstellt von … am …“ im Protokoll)
+    static func ausDetail(_ html: String) -> Detail? {
+        guard let name = wert(nach: "Name", html), let von = (wert(nach: "Abwesenheitszeit", html) ?? wert(nach: "Zeitraum", html) ?? wert(nach: "Beginn", html)).flatMap({ datum($0) }) else { return nil }
+        let gemeldet = wert(nach: "Erstellt am", html).flatMap { zeitpunkt($0) }
+            ?? HTML.erster(#"Erstellt von[^<]{0,80}?am\s+(\d{1,2}\.\d{1,2}\.\d{4}\s+\d{1,2}:\d{2})"#, HTML.text(html)).flatMap { zeitpunkt($0) }
+        return Detail(name: HTML.nameSchoen(name), von: von, gemeldet: gemeldet)
+    }
+
+    /// Fehlende Meldezeiten aus den Detailseiten ergänzen. [bekannt] = schon gelesene Seiten (URL → Detail), wird ergänzt zurückgegeben.
+    /// Höchstens [max] neue Seiten je Lauf – der Rest kommt beim nächsten Mal.
+    static func meldezeitenErgaenzen(_ s: IServ, quelle: IServQuelle, liste: [Abwesenheit], bekannt: [String: Detail], max: Int = 40) async -> ([Abwesenheit], [String: Detail]) {
+        guard liste.contains(where: { $0.gemeldet == nil }) else { return (liste, bekannt) }
+        var links: [String] = []
+        if let seite = try? await s.lade(quelle) { links += detailLinks(seite.body, von: seite.url) }
+        // die Modulseite (Liste mit Links), wenn die Quelle eine Daten- oder CSV-Adresse ist
+        for u in [quelle.referer, s.basis + "/iserv/absence"] where !u.isEmpty && links.isEmpty {
+            if let seite = try? await s.hole(u) { links += detailLinks(seite.body, von: seite.url) }
+        }
+        var b = bekannt, neu = 0
+        for l in links where b[l] == nil && neu < max {
+            neu += 1
+            if let seite = try? await s.hole(l), seite.status < 400, let d = ausDetail(seite.body) { b[l] = d }
+        }
+        let ergebnis = liste.map { a -> Abwesenheit in
+            guard a.gemeldet == nil, let d = b.values.first(where: { $0.von == a.von && $0.name.caseInsensitiveCompare(a.name) == .orderedSame && $0.gemeldet != nil }) else { return a }
+            var x = a; x.gemeldet = d.gemeldet; return x
+        }
+        return (ergebnis, b)
     }
 }

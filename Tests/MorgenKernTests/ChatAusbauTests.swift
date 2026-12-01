@@ -279,3 +279,25 @@ final class MitgliederTests: XCTestCase {
         XCTAssertTrue(Matrix.ohneAdmin("Admin") == ("Admin", false))
     }
 }
+
+final class AbwesenheitGruppenTests: XCTestCase {
+    func testGruppiert() {
+        let l = [Abwesenheit(name: "Mia Muster", klasse: "", von: "2026-12-01", bis: "2026-12-01", art: "krank"),
+                 Abwesenheit(name: "Sonja Hoffmann", klasse: "", von: "2026-12-01", bis: "2026-12-01", art: "krank"),
+                 Abwesenheit(name: "Tom Test", klasse: "10a", von: "2026-12-01", bis: "2026-12-01", art: "krank"),
+                 Abwesenheit(name: "Ida Ohne", klasse: "", von: "2026-12-01", bis: "2026-12-01", art: "krank")]
+        let g = Abwesenheiten.gruppiert(l, ["mia muster": "2b", "sonja hoffmann": "Lehrkraft"])
+        XCTAssertEqual(g.map(\.gruppe), ["2b", "10a", "Lehrkraft", "Ohne Zuordnung"])
+    }
+
+    func testDetailseite() {
+        let html = """
+        <dl><dt>Name</dt><dd>Sonja Hoffmann</dd><dt>Klasse/Information</dt><dd></dd><dt>Abwesenheitszeit</dt><dd>30.11.2026 - 01.12.2026</dd>
+        <dt>Erstellt von</dt><dd>Sonja Hoffmann</dd><dt>Erstellt am</dt><dd> 30.11.2026 05:46 </dd></dl>
+        """
+        let d = Abwesenheiten.ausDetail(html)
+        XCTAssertEqual(d?.name, "Sonja Hoffmann"); XCTAssertEqual(d?.von, "2026-11-30"); XCTAssertEqual(d?.gemeldet, "2026-11-30T05:46")
+        let links = Abwesenheiten.detailLinks(#"<a href="/iserv/absence/1234">x</a> <a href="/iserv/absence/1234/edit">e</a> {"url":"\/iserv\/absence\/show\/5678"}"#, von: "https://schule.de/iserv/absence")
+        XCTAssertEqual(links, ["https://schule.de/iserv/absence/1234", "https://schule.de/iserv/absence/show/5678"])
+    }
+}

@@ -5,6 +5,9 @@ import MorgenKern
 /// Oben die Zahl: morgens aus IServ, ist der Vertretungsplan da, „krank + außer Haus“ laut Plan.
 struct AbwesendAnsicht: View {
     @Bindable var kern: Kern
+    @State private var ausblenden: Abwesenheit?
+    @State private var andereGruppe: Abwesenheit?
+    @State private var gruppenText = ""
 
     var body: some View {
         let e = kern.einstellungen
@@ -26,10 +29,11 @@ struct AbwesendAnsicht: View {
                 }
                 .padding(14).glas(20).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 if !kern.abwesendFehler.isEmpty { Label(kern.abwesendFehler, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).listRowBackground(Color.clear) }
-            } footer: { Text("Antippen graut aus: steht weiter in der Liste, zählt aber nicht mit. Noch einmal antippen holt zurück.") }
-            let ganz = zaehlt.filter { !$0.stundenweise }, std = zaehlt.filter(\.stundenweise)
-            if !ganz.isEmpty { Section("Ganztägig") { ForEach(ganz, id: \.self) { zeile($0, ziel, grau: false) } } }
-            if !std.isEmpty { Section("Einzelne Stunden") { ForEach(std, id: \.self) { zeile($0, ziel, grau: false) } } }
+            } footer: { Text("Lange drücken: einer Klasse oder „Lehrkraft“ zuordnen (nur zum Sortieren, bleibt auf diesem Gerät) oder ausgrauen – dann steht jemand weiter da, zählt aber nicht mit.") }
+            // nach Klasse bzw. von Hand zugeordneter Gruppe sortiert – niemand verschwindet
+            ForEach(Abwesenheiten.gruppiert(zaehlt, e.abwesendGruppen), id: \.gruppe) { g in
+                Section("\(g.gruppe) (\(g.eintraege.count))") { ForEach(g.eintraege, id: \.self) { zeile($0, ziel, grau: false) } }
+            }
             if !grau.isEmpty { Section("Ausgegraut – zählt nicht") { ForEach(grau, id: \.self) { zeile($0, ziel, grau: true) } } }
             if let s = kern.abwesend?.stand { Text("Stand " + s.uhrzeit).font(.caption).foregroundStyle(.secondary).listRowBackground(Color.clear) }
             // Meldezeit: liefert IServ sie nicht mit, steht hier, welche Spalten es gibt (für die Fehlersuche)
@@ -46,14 +50,26 @@ struct AbwesendAnsicht: View {
         .background(Hintergrund(farbton: kern.farbton))
         .navigationTitle("Abwesenheiten")
         .refreshable { await kern.moduleLaden(erzwingen: true) }
+        .confirmationDialog("„\(ausblenden?.name ?? "")“ ausgrauen?", isPresented: Binding(get: { ausblenden != nil }, set: { if !$0 { ausblenden = nil } }), titleVisibility: .visible) {
+            Button("Ja, ausgrauen", role: .destructive) { if let a = ausblenden { kern.einstellungen.abwesendAus.append(a.name) }; ausblenden = nil }
+            Button("Nein", role: .cancel) { ausblenden = nil }
+        } message: { Text("Steht weiter in der Liste, zählt aber nicht mit.") }
+        .alert("Gruppe", isPresented: Binding(get: { andereGruppe != nil }, set: { if !$0 { andereGruppe = nil } })) {
+            TextField("z. B. 2b oder Lehrkraft", text: $gruppenText)
+            Button("Sichern") { if let a = andereGruppe { zuordnen(a, gruppenText) }; andereGruppe = nil }
+            Button("Abbrechen", role: .cancel) { andereGruppe = nil }
+        }
+    }
+
+    private func zuordnen(_ a: Abwesenheit, _ g: String?) {
+        kern.einstellungen.abwesendGruppen[Abwesenheiten.gruppenSchluessel(a)] = g.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private func zeile(_ a: Abwesenheit, _ ziel: Date, grau: Bool) -> some View {
         let art = Abwesenheiten.arten[a.art] ?? ("📌", "abwesend")
-        return Button {
-            if grau { kern.einstellungen.abwesendAus.removeAll { $0.trimmingCharacters(in: .whitespaces).lowercased() == a.name.trimmingCharacters(in: .whitespaces).lowercased() } }
-            else { kern.einstellungen.abwesendAus.append(a.name) }
-        } label: {
+        let e = kern.einstellungen
+        let jetzt = e.abwesendGruppen[Abwesenheiten.gruppenSchluessel(a)]
+        return Group {
             HStack(spacing: 10) {
                 Text(art.emoji).font(.title3).opacity(grau ? 0.4 : 1)
                 VStack(alignment: .leading, spacing: 1) {
@@ -67,10 +83,25 @@ struct AbwesendAnsicht: View {
                     }
                 }
                 Spacer()
-                Image(systemName: grau ? "eye.slash" : "eye").foregroundStyle(.tertiary)
+                if a.stundenweise { Text("Std.").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+                if grau { Image(systemName: "eye.slash").foregroundStyle(.tertiary) }
             }
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        // lange drücken: zuordnen oder ausgrauen (mit Rückfrage) – ein versehentlicher Tipp ändert nichts mehr
+        .contextMenu {
+            Menu("Zuordnen") {
+                ForEach(e.klassenListe, id: \.self) { k in Button(k) { zuordnen(a, k) } }
+                Button("Lehrkraft") { zuordnen(a, "Lehrkraft") }
+                Button("Andere …") { gruppenText = jetzt ?? ""; andereGruppe = a }
+                if jetzt != nil { Button("Zuordnung entfernen", role: .destructive) { zuordnen(a, nil) } }
+            }
+            if grau {
+                Button { kern.einstellungen.abwesendAus.removeAll { $0.trimmingCharacters(in: .whitespaces).lowercased() == Abwesenheiten.gruppenSchluessel(a) } } label: { Label("Wieder mitzählen", systemImage: "eye") }
+            } else {
+                Button(role: .destructive) { ausblenden = a } label: { Label("Ausgrauen …", systemImage: "eye.slash") }
+            }
+        }
     }
 }
 

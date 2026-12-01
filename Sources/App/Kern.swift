@@ -635,7 +635,13 @@ final class Kern {
                 }
                 if e.abwesenheiten && alt("abwesendGeladen", 10) {
                     do {
-                        let (st, q) = try await Abwesenheiten.laden(s, quelle: e.abwesendQuelle)
+                        var (st, q) = try await Abwesenheiten.laden(s, quelle: e.abwesendQuelle)
+                        // Meldezeit („Erstellt am“) steht nur auf den Detailseiten – einmal gelesen, wird sie gemerkt
+                        let gemerkt = (d.data(forKey: "abwesendDetails")).flatMap { try? JSONDecoder().decode([String: Abwesenheiten.Detail].self, from: $0) } ?? [:]
+                        let (mit, neu) = await Abwesenheiten.meldezeitenErgaenzen(s, quelle: q, liste: st.eintraege, bekannt: gemerkt)
+                        st.eintraege = mit
+                        let grenze = Zeit.iso(Zeit.kalender.date(byAdding: .day, value: -40, to: Date()) ?? Date())
+                        d.set(try? JSONEncoder().encode(neu.filter { $0.value.von >= grenze }), forKey: "abwesendDetails")
                         abwesend = st; abwesendFehler = ""
                         if q != e.abwesendQuelle { einstellungen.abwesendQuelle = q }
                         d.set(Date().timeIntervalSince1970, forKey: "abwesendGeladen")
