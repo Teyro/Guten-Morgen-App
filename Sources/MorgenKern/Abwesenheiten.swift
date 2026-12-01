@@ -310,8 +310,9 @@ public extension Abwesenheiten {
     /// Text direkt nach einer Beschriftung („Erstellt am“ → „30.11.2026 05:46“) – egal ob dt/dd, th/td, label/div
     static func wert(nach beschriftung: String, _ html: String) -> String? {
         guard let r = html.range(of: #">\s*"# + beschriftung + #"\s*:?\s*<"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
-        let rest = String(html[r.upperBound...].prefix(3000))
-        for t in HTML.alle(#">([^<]+)<"#, ">" + rest) {
+        // ab dem „<“ hinter der Beschriftung: der nächste nicht leere Textknoten ist der Wert
+        let rest = String(html[html.index(before: r.upperBound)...].prefix(3000))
+        for t in HTML.alle(#">([^<]+)<"#, rest) {
             let w = HTML.entities(t).trimmingCharacters(in: .whitespacesAndNewlines)
             if !w.isEmpty { return w }
         }
