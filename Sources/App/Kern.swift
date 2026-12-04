@@ -340,6 +340,35 @@ final class Kern {
         catch { meldung = "Kürzel-Tabelle nicht gespeichert: " + error.localizedDescription }
     }
 
+    // MARK: Gruppen der Abwesenheiten (Nextcloud der Schule – gleich auf allen Geräten)
+
+    /// Stand der Nextcloud; .some(nil) = Datei fehlt noch, nil = nicht erreichbar
+    private func zuordnungEntfernt() async -> Zuordnung?? {
+        do { return .some(Zuordnung.lesen(try await schulCloud.laden(Zuordnung.datei))) }
+        catch { return error.localizedDescription.hasSuffix("fehlt.") ? .some(nil) : nil }
+    }
+
+    func zuordnungAbgleichen() async {
+        guard nextcloudBereit, !vorschau, let entfernt = await zuordnungEntfernt() else { return }
+        let d = UserDefaults.standard
+        let neu = Zuordnung.zusammen(nextcloud: entfernt, lokal: einstellungen.zuordnung, ersterAbgleich: !d.bool(forKey: "zuordnungAbgeglichen"))
+        if neu != entfernt { guard (try? await schulCloud.ablegen(Zuordnung.datei, neu.daten())) != nil else { return } }
+        d.set(true, forKey: "zuordnungAbgeglichen")
+        if neu != einstellungen.zuordnung { einstellungen.zuordnung = neu }
+    }
+
+    /// Änderung sofort hier, dann auf den neuesten Stand der Nextcloud anwenden und zurückschreiben (kein Überschreiben fremder Änderungen)
+    // shortcut: ohne Netz bleibt die Änderung nur hier, der nächste Abgleich holt den Stand der Nextcloud zurück – wie bei den Kürzeln
+    func zuordnungAendern(_ f: (inout Zuordnung) -> Void) async {
+        var z = einstellungen.zuordnung; f(&z); einstellungen.zuordnung = z
+        guard nextcloudBereit, !vorschau else { return }
+        guard let entfernt = await zuordnungEntfernt() else { meldung = "Nextcloud nicht erreichbar – die Änderung gilt erst nur hier."; return }
+        var t = entfernt ?? einstellungen.zuordnung
+        if entfernt != nil { f(&t) }
+        do { try await schulCloud.ablegen(Zuordnung.datei, t.daten()); einstellungen.zuordnung = t }
+        catch { meldung = "Gruppen nicht gespeichert: " + error.localizedDescription }
+    }
+
     // MARK: Stundenpläne anderer
 
     /// Eigener Plan als Element (über das Kürzel)
@@ -436,6 +465,7 @@ final class Kern {
         await nextcloudNachruesten()
         Task { await untisSicherungTaeglich() }
         Task { await kuerzelAbgleichen() }
+        Task { await zuordnungAbgleichen() }
         if einstellungen.termine || einstellungen.erinnerungen { await kalender.erlauben() }
         let k = Zeit.kalender
         termine = einstellungen.termine ? kalender.termine(von: k.startOfDay(for: Date()), tage: 3) : []

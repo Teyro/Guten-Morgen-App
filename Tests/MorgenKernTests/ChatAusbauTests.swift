@@ -301,3 +301,34 @@ final class AbwesenheitGruppenTests: XCTestCase {
         XCTAssertEqual(links, ["https://schule.de/iserv/absence/1234", "https://schule.de/iserv/absence/show/5678"])
     }
 }
+
+final class ZuordnungTests: XCTestCase {
+    func testReihenfolgeDerListe() {
+        let l = [Abwesenheit(name: "Mia Muster", klasse: "", von: "2026-12-01", bis: "2026-12-01", art: "krank"),
+                 Abwesenheit(name: "Sonja Hoffmann", klasse: "", von: "2026-12-01", bis: "2026-12-01", art: "krank"),
+                 Abwesenheit(name: "Tom Test", klasse: "10a", von: "2026-12-01", bis: "2026-12-01", art: "krank")]
+        let g = Abwesenheiten.gruppiert(l, ["mia muster": "2b", "sonja hoffmann": "Lehrkräfte"], reihenfolge: Zuordnung.vorgabe)
+        XCTAssertEqual(g.map(\.gruppe), ["Lehrkräfte", "2b", "10a"])
+    }
+
+    func testUmbenennenUndLoeschen() {
+        var z = Zuordnung(gruppen: ["Lehrkräfte", "2b"], personen: ["mia": "2b", "sonja": "Lehrkräfte"])
+        z.umbenennen("2b", "2b – Füchse")
+        XCTAssertEqual(z.gruppen, ["Lehrkräfte", "2b – Füchse"])
+        XCTAssertEqual(z.personen["mia"], "2b – Füchse")
+        z.umbenennen("2b – Füchse", "Lehrkräfte") // auf eine bestehende: zusammengelegt
+        XCTAssertEqual(z.gruppen, ["Lehrkräfte"])
+        XCTAssertEqual(z.personen["mia"], "Lehrkräfte")
+        z.loeschen("Lehrkräfte")
+        XCTAssertTrue(z.personen.isEmpty)
+    }
+
+    func testErsterAbgleich() {
+        let n = Zuordnung(gruppen: ["A"], personen: ["x": "A"])
+        let l = Zuordnung(gruppen: ["A", "B"], personen: ["x": "B", "y": "B"])
+        XCTAssertEqual(Zuordnung.zusammen(nextcloud: n, lokal: l, ersterAbgleich: true), Zuordnung(gruppen: ["A", "B"], personen: ["x": "A", "y": "B"]))
+        XCTAssertEqual(Zuordnung.zusammen(nextcloud: n, lokal: l, ersterAbgleich: false), n)
+        XCTAssertEqual(Zuordnung.zusammen(nextcloud: nil, lokal: l, ersterAbgleich: true), l)
+        XCTAssertEqual(Zuordnung.lesen(n.daten()), n)
+    }
+}

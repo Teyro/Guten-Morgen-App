@@ -209,9 +209,11 @@ public enum Abwesenheiten {
     public static let ohneZuordnung = "Ohne Zuordnung"
 
     /// Nach Gruppen sortiert: Klassen in natürlicher Reihenfolge (2a, 2b, 10a), dann Lehrkräfte und Sonstiges, „Ohne Zuordnung“ zuletzt
-    public static func gruppiert(_ l: [Abwesenheit], _ zuordnung: [String: String]) -> [(gruppe: String, eintraege: [Abwesenheit])] {
+    /// [reihenfolge]: die Gruppenliste – diese Gruppen kommen in genau dieser Reihenfolge zuerst
+    public static func gruppiert(_ l: [Abwesenheit], _ zuordnung: [String: String], reihenfolge: [String] = []) -> [(gruppe: String, eintraege: [Abwesenheit])] {
         let g = Dictionary(grouping: l) { gruppe($0, zuordnung) }
         func rang(_ n: String) -> (Int, String) {
+            if let i = reihenfolge.firstIndex(where: { $0.caseInsensitiveCompare(n) == .orderedSame }) { return (-1, String(format: "%04d", i)) }
             if n == ohneZuordnung { return (3, n) }
             if n.range(of: #"^\d"#, options: .regularExpression) != nil { return (0, n) }
             if n.lowercased().hasPrefix("lehr") { return (1, n) }

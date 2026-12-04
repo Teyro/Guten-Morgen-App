@@ -14,6 +14,8 @@ import MorgenKern
     var direkt: [String: [String]] = [:]
     /// Profile, die der Raum nicht mitliefert (Profilbilder einzelner Personen)
     var profile: [String: Matrix.Person] = [:]
+    /// Von Hand gesetzte Profilbilder (nur auf diesem Gerät): Person → Stand (Zeitstempel, damit der Bildspeicher das neue Bild nimmt)
+    var eigeneBilder: [String: Int] = (UserDefaults.standard.dictionary(forKey: "chatEigeneBilder") as? [String: Int]) ?? [:]
     /// mxc → warum das Bild nicht kam (für die Diagnose)
     var bildFehler: [String: String] = [:]
     private var matrix: Matrix?
@@ -54,7 +56,7 @@ import MorgenKern
 
     /// Anmelden (Token bleibt im Schlüsselbund) und Abrufe starten
     func start(_ kern: Kern) {
-        guard schleife == nil else { return }
+        guard schleife == nil, !kern.vorschau else { return }
         schleife = Task {
             while !Task.isCancelled {
                 do {
@@ -98,6 +100,13 @@ import MorgenKern
         return m
     }
 
+    /// Nur für die Bildschirmfotos der CI (GM_ANSICHT=chat): Beispiel-Chats, drei davon angepinnt
+    func vorschauFuellen() {
+        raeume = ["Flurfunk", "Haus 2", "Mia Muster", "Elternrat", "Sonja Hoffmann", "Jahrgang 3", "Ganztag"].enumerated().map { i, t in
+            var r = Matrix.Raum(id: "!v\(i)"); r.titel = t; r.angepinnt = i < 3; r.ungelesen = i == 1 || i == 4 ? 2 : 0; return r
+        }
+    }
+
     func stop() { sichern(sofort: true); schleife?.cancel(); schleife = nil }
 
     var matrixJetzt: Matrix? { matrix }
@@ -119,7 +128,31 @@ import MorgenKern
         }
     }
 
+    nonisolated private static func eigeneDatei(_ id: String) -> URL {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("chat-bilder", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u.appendingPathComponent(id.map { $0.isLetter || $0.isNumber ? String($0) : "_" }.joined() + ".jpg")
+    }
+    /// Pseudo-Adresse für ein von Hand gesetztes Bild – läuft durch dieselben Ansichten wie mxc-Bilder
+    func eigenesBild(_ id: String) -> String? { eigeneBilder[id].map { "eigen://($0)/(id)" } }
+    /// Foto (verkleinert auf 512 px) als Profilbild dieser Person merken
+    func setzeEigenesBild(_ id: String, daten: Data) -> Bool {
+        guard let b = UIImage(data: daten) else { fehler = "Das Foto ließ sich nicht lesen."; return false }
+        let seite: CGFloat = 512, f = min(1, seite / max(b.size.width, b.size.height))
+        let klein = UIGraphicsImageRenderer(size: CGSize(width: b.size.width * f, height: b.size.height * f)).image { _ in b.draw(in: CGRect(x: 0, y: 0, width: b.size.width * f, height: b.size.height * f)) }
+        guard let jpg = klein.jpegData(compressionQuality: 0.85), (try? jpg.write(to: Self.eigeneDatei(id), options: .atomic)) != nil else { fehler = "Das Bild ließ sich nicht speichern."; return false }
+        eigeneBilder[id] = Int(Date().timeIntervalSince1970 * 1000)
+        UserDefaults.standard.set(eigeneBilder, forKey: "chatEigeneBilder")
+        return true
+    }
+    func entferneEigenesBild(_ id: String) {
+        try? FileManager.default.removeItem(at: Self.eigeneDatei(id))
+        eigeneBilder[id] = nil
+        UserDefaults.standard.set(eigeneBilder, forKey: "chatEigeneBilder")
+    }
+
     func bild(von id: String, in r: Matrix.Raum) -> String {
+        if let e = eigenesBild(id) { return e }
         if let b = r.bilder[id], !b.isEmpty { return b }
         return profile[id]?.bild ?? ""
     }
@@ -128,6 +161,7 @@ import MorgenKern
         r.titel.isEmpty && !r.gegenueber.isEmpty ? name(von: r.gegenueber, in: r) : r.name
     }
     func listenBild(_ r: Matrix.Raum) -> String {
+        if !r.gegenueber.isEmpty, let e = eigenesBild(r.gegenueber) { return e }
         if !r.avatar.isEmpty { return r.avatar }
         let p = r.gegenueber.isEmpty ? r.einlader : r.gegenueber
         return p.isEmpty ? "" : bild(von: p, in: r)
@@ -137,6 +171,12 @@ import MorgenKern
     func bild(_ mxc: String, groesse: Int) async -> UIImage? {
         let k = "\(mxc)|\(groesse)" as NSString
         if let b = bilder.object(forKey: k) { return b }
+        if mxc.hasPrefix("eigen://") {
+            let id = String(mxc.dropFirst(8).drop { $0 != "/" }.dropFirst())
+            let b = UIImage(contentsOfFile: Self.eigeneDatei(id).path)
+            if let b { bilder.setObject(b, forKey: k) }
+            return b
+        }
         // Vorschaubilder (Profilbilder, Fotos im Verlauf) auch auf der Platte – mxc-Inhalte ändern sich nie
         let datei = Self.ordner.appendingPathComponent("b-" + (mxc.split(separator: "/").last.map(String.init) ?? "x") + "-\(groesse).bin")
         if groesse > 0, let d = try? Data(contentsOf: datei), let b = UIImage(data: d) { bilder.setObject(b, forKey: k); return b }
@@ -308,7 +348,17 @@ struct ChatListe: View {
                     }
                 }
             }
-            ForEach(Matrix.suchen(chat.raeume.filter { !$0.einladung }, suche)) { r in
+            // wie in Nachrichten: angepinnte Chats als große Kreise oben, drei je Reihe (beim Suchen alle in der Liste)
+            let angepinnt = suche.isEmpty ? chat.raeume.filter { $0.angepinnt && !$0.einladung } : []
+            if !angepinnt.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 18) {
+                    ForEach(angepinnt) { r in kreis(r) }
+                }
+                .padding(.vertical, 8)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
+            }
+            ForEach(Matrix.suchen(chat.raeume.filter { !$0.einladung && (!suche.isEmpty || !$0.angepinnt) }, suche)) { r in
                 NavigationLink { ChatRaum(raumID: r.id, farben: kern.einstellungen.chatFarben ? kern.farbenPersonen : nil) } label: { zeile(r) }
                     .swipeActions(edge: .leading) {
                         Button { chat.anpinnen(r) } label: { Label(r.angepinnt ? "Loslösen" : "Anpinnen", systemImage: r.angepinnt ? "pin.slash.fill" : "pin.fill") }.tint(.orange)
@@ -347,6 +397,27 @@ struct ChatListe: View {
         .onDisappear { chat.sichern(sofort: true) }
     }
 
+    /// Angepinnter Chat: großes rundes Bild, darunter der Name; Ungelesenes als blauer Punkt, „tippt …“ als Blase
+    private func kreis(_ r: Matrix.Raum) -> some View {
+        Button { offen = r.id } label: {
+            VStack(spacing: 6) {
+                ChatBild(name: chat.listenName(r), mxc: chat.listenBild(r), groesse: 92)
+                    .overlay(alignment: .topLeading) {
+                        if r.ungelesen > 0 { Circle().fill(.blue).frame(width: 16, height: 16).overlay(Circle().stroke(Color(.systemBackground), lineWidth: 3)).offset(x: 4, y: 4) }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if !r.tippen.isEmpty { Text("…").font(.caption.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 2).background(Color(.secondarySystemBackground), in: Capsule()).offset(x: 4, y: -2) }
+                    }
+                Text(chat.listenName(r)).font(.caption).foregroundStyle(r.ungelesen > 0 ? Color.primary : .secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { Button { chat.anpinnen(r) } label: { Label("Loslösen", systemImage: "pin.slash") } }
+        .accessibilityLabel(chat.listenName(r) + (r.ungelesen > 0 ? ", ungelesen" : "") + ", angepinnt")
+    }
+
     private func zeile(_ r: Matrix.Raum) -> some View {
         HStack(spacing: 12) {
             Circle().fill(r.ungelesen > 0 ? Color.blue : .clear).frame(width: 9, height: 9)
@@ -354,7 +425,6 @@ struct ChatListe: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(chat.listenName(r)).font(.headline).lineLimit(1)
-                    if r.angepinnt { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
                     Spacer()
                     if let l = r.nachrichten.last { Text(ChatRaum.zeitKurz(l.zeit)).font(.subheadline).foregroundStyle(.secondary) }
                 }
@@ -447,13 +517,15 @@ struct ChatBild: View {
     var mxc = ""
     var farbe: Color?
     var gross = false
+    /// feste Größe in Punkten (z. B. 92 für angepinnte Chats); sonst 48 bzw. 28
+    var groesse: CGFloat?
     var body: some View {
         let i = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
-        let g: CGFloat = gross ? 48 : 28
-        Text(i.isEmpty ? "?" : i).font(gross ? .headline : .caption2.weight(.semibold)).foregroundStyle(.white)
+        let g: CGFloat = groesse ?? (gross ? 48 : 28)
+        Text(i.isEmpty ? "?" : i).font(groesse != nil ? .system(size: g * 0.36, weight: .semibold) : gross ? .headline : .caption2.weight(.semibold)).foregroundStyle(.white)
             .frame(width: g, height: g)
             .background(farbe.map { AnyShapeStyle($0.gradient) } ?? AnyShapeStyle(LinearGradient(colors: [Color(white: 0.66), Color(white: 0.52)], startPoint: .top, endPoint: .bottom)), in: Circle())
-            .overlay { if !mxc.isEmpty { MatrixBild(mxc: mxc, groesse: 96).frame(width: g, height: g).clipShape(Circle()) } }
+            .overlay { if !mxc.isEmpty { MatrixBild(mxc: mxc, groesse: g > 60 ? 256 : 96).frame(width: g, height: g).clipShape(Circle()) } }
     }
 }
 
@@ -800,11 +872,15 @@ struct ChatInfo: View {
     @State private var technik = false
     @State private var oeffnet: String?
     @State private var geprueft: [String: (Matrix.Person?, String)] = [:]
+    /// Für wen gerade ein eigenes Profilbild ausgesucht wird
+    @State private var bildFuer: String?
+    @State private var fotoWahl = false
+    @State private var foto: PhotosPickerItem?
     @Environment(\.dismiss) private var schliessen
 
     private var alle: [Matrix.Person] {
         (mitglieder ?? []).filter { $0.id != chat.ich }
-            .map { p in Matrix.Person(id: p.id, name: p.name.isEmpty ? chat.name(von: p.id, in: raum) : p.name, bild: p.bild.isEmpty ? chat.bild(von: p.id, in: raum) : p.bild) }
+            .map { p in Matrix.Person(id: p.id, name: p.name.isEmpty ? chat.name(von: p.id, in: raum) : p.name, bild: chat.eigenesBild(p.id) ?? (p.bild.isEmpty ? chat.bild(von: p.id, in: raum) : p.bild)) }
             .sorted { Matrix.ohneAdmin($0.name).name.localizedCaseInsensitiveCompare(Matrix.ohneAdmin($1.name).name) == .orderedAscending }
     }
 
@@ -816,6 +892,15 @@ struct ChatInfo: View {
                     ChatBild(name: chat.listenName(raum), mxc: chat.listenBild(raum), gross: true).scaleEffect(1.4).padding(.vertical, 10)
                     Text(chat.listenName(raum)).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
                     Text(mitglieder == nil ? "Mitglieder laden …" : raum.gruppe ? "\(alle.count + 1) Mitglieder" : "Direktchat").foregroundStyle(.secondary)
+                    if !raum.gegenueber.isEmpty {
+                        HStack {
+                            Button("Profilbild wählen …") { bildFuer = raum.gegenueber; fotoWahl = true }
+                            if chat.eigenesBild(raum.gegenueber) != nil {
+                                Button("Eigenes entfernen", role: .destructive) { chat.entferneEigenesBild(raum.gegenueber) }
+                            }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small).padding(.top, 4)
+                    }
                 }
                 .frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
@@ -841,7 +926,13 @@ struct ChatInfo: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(oeffnet != nil)
-                    .accessibilityHint("Öffnet den Direktchat")
+                    .contextMenu {
+                        Button { bildFuer = p.id; fotoWahl = true } label: { Label("Eigenes Profilbild wählen …", systemImage: "person.crop.circle.badge.plus") }
+                        if chat.eigenesBild(p.id) != nil {
+                            Button(role: .destructive) { chat.entferneEigenesBild(p.id) } label: { Label("Eigenes Profilbild entfernen", systemImage: "person.crop.circle.badge.xmark") }
+                        }
+                    }
+                    .accessibilityHint("Öffnet den Direktchat. Langes Drücken: eigenes Profilbild wählen")
                 }
                 if mitglieder != nil && liste.isEmpty { Text(suche.isEmpty ? "Keine weiteren Mitglieder." : "Niemand gefunden.").foregroundStyle(.secondary) }
                 if !chat.fehler.isEmpty { Label(chat.fehler, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
@@ -869,6 +960,14 @@ struct ChatInfo: View {
             } footer: { Text("Nur für die Fehlersuche, z. B. wenn ein Profilbild fehlt.") }
         }
         .searchable(text: $suche, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Mitglied suchen")
+        .photosPicker(isPresented: $fotoWahl, selection: $foto, matching: .images)
+        .onChange(of: foto) { _, neu in
+            guard let neu, let id = bildFuer else { return }
+            Task {
+                if let d = try? await neu.loadTransferable(type: Data.self) { _ = chat.setzeEigenesBild(id, daten: d) }
+                foto = nil; bildFuer = nil
+            }
+        }
         .navigationTitle(raum.gruppe ? "Mitglieder" : "Info")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fertig") { schliessen() } } }

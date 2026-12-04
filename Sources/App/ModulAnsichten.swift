@@ -8,6 +8,7 @@ struct AbwesendAnsicht: View {
     @State private var ausblenden: Abwesenheit?
     @State private var andereGruppe: Abwesenheit?
     @State private var gruppenText = ""
+    @State private var gruppenBearbeiten = false
 
     var body: some View {
         let e = kern.einstellungen
@@ -29,9 +30,9 @@ struct AbwesendAnsicht: View {
                 }
                 .padding(14).glas(20).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 if !kern.abwesendFehler.isEmpty { Label(kern.abwesendFehler, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).listRowBackground(Color.clear) }
-            } footer: { Text("Lange drücken: einer Klasse oder „Lehrkraft“ zuordnen (nur zum Sortieren, bleibt auf diesem Gerät) oder ausgrauen – dann steht jemand weiter da, zählt aber nicht mit.") }
+            } footer: { Text("Lange drücken: einer Gruppe zuordnen (gilt über die Nextcloud der Schule für alle) oder ausgrauen – dann steht jemand weiter da, zählt aber nicht mit.") }
             // nach Klasse bzw. von Hand zugeordneter Gruppe sortiert – niemand verschwindet
-            ForEach(Abwesenheiten.gruppiert(zaehlt, e.abwesendGruppen), id: \.gruppe) { g in
+            ForEach(Abwesenheiten.gruppiert(zaehlt, e.abwesendGruppen, reihenfolge: e.abwesendGruppenListe), id: \.gruppe) { g in
                 Section("\(g.gruppe) (\(g.eintraege.count))") { ForEach(g.eintraege, id: \.self) { zeile($0, ziel, grau: false) } }
             }
             if !grau.isEmpty { Section("Ausgegraut – zählt nicht") { ForEach(grau, id: \.self) { zeile($0, ziel, grau: true) } } }
@@ -49,20 +50,30 @@ struct AbwesendAnsicht: View {
         .scrollContentBackground(.hidden)
         .background(Hintergrund(farbton: kern.farbton))
         .navigationTitle("Abwesenheiten")
-        .refreshable { await kern.moduleLaden(erzwingen: true) }
+        .refreshable { await kern.moduleLaden(erzwingen: true); await kern.zuordnungAbgleichen() }
+        .task { await kern.zuordnungAbgleichen() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { gruppenBearbeiten = true } label: { Label("Gruppen", systemImage: "folder.badge.person.crop") } } }
+        .sheet(isPresented: $gruppenBearbeiten) { GruppenBearbeiten(kern: kern) }
         .confirmationDialog("„\(ausblenden?.name ?? "")“ ausgrauen?", isPresented: Binding(get: { ausblenden != nil }, set: { if !$0 { ausblenden = nil } }), titleVisibility: .visible) {
             Button("Ja, ausgrauen", role: .destructive) { if let a = ausblenden { kern.einstellungen.abwesendAus.append(a.name) }; ausblenden = nil }
             Button("Nein", role: .cancel) { ausblenden = nil }
         } message: { Text("Steht weiter in der Liste, zählt aber nicht mit.") }
         .alert("Gruppe", isPresented: Binding(get: { andereGruppe != nil }, set: { if !$0 { andereGruppe = nil } })) {
-            TextField("z. B. 2b oder Lehrkraft", text: $gruppenText)
+            TextField("z. B. 2b oder Lehrkräfte", text: $gruppenText)
             Button("Sichern") { if let a = andereGruppe { zuordnen(a, gruppenText) }; andereGruppe = nil }
             Button("Abbrechen", role: .cancel) { andereGruppe = nil }
         }
     }
 
     private func zuordnen(_ a: Abwesenheit, _ g: String?) {
-        kern.einstellungen.abwesendGruppen[Abwesenheiten.gruppenSchluessel(a)] = g.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.trimmingCharacters(in: .whitespaces) }
+        let g = g.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.trimmingCharacters(in: .whitespaces) }
+        let schluessel = Abwesenheiten.gruppenSchluessel(a)
+        Task {
+            await kern.zuordnungAendern { z in
+                z.personen[schluessel] = g
+                if let g, !z.gruppen.contains(g) { z.gruppen.append(g) } // „Andere …“ legt die Gruppe gleich mit an
+            }
+        }
     }
 
     private func zeile(_ a: Abwesenheit, _ ziel: Date, grau: Bool) -> some View {
@@ -91,8 +102,9 @@ struct AbwesendAnsicht: View {
         // lange drücken: zuordnen oder ausgrauen (mit Rückfrage) – ein versehentlicher Tipp ändert nichts mehr
         .contextMenu {
             Menu("Zuordnen") {
-                ForEach(e.klassenListe, id: \.self) { k in Button(k) { zuordnen(a, k) } }
-                Button("Lehrkraft") { zuordnen(a, "Lehrkraft") }
+                ForEach(e.abwesendGruppenListe + e.klassenListe.filter { !e.abwesendGruppenListe.contains($0) }, id: \.self) { k in
+                    Button { zuordnen(a, k) } label: { if jetzt == k { Label(k, systemImage: "checkmark") } else { Text(k) } }
+                }
                 Button("Andere …") { gruppenText = jetzt ?? ""; andereGruppe = a }
                 if jetzt != nil { Button("Zuordnung entfernen", role: .destructive) { zuordnen(a, nil) } }
             }
@@ -551,6 +563,71 @@ struct AntwortFeld: View {
             }
             .disabled(sendet || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel("Senden")
+        }
+    }
+}
+
+/// Gruppen der Abwesenheiten bearbeiten: umbenennen (antippen), verschieben, löschen, neue anlegen – gilt über die Nextcloud für alle
+struct GruppenBearbeiten: View {
+    @Bindable var kern: Kern
+    @State private var umbenennen: String?
+    @State private var text = ""
+    @State private var neu = false
+    @Environment(\.dismiss) private var schliessen
+
+    var body: some View {
+        let e = kern.einstellungen
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(e.abwesendGruppenListe, id: \.self) { g in
+                        Button { text = g; umbenennen = g } label: {
+                            HStack {
+                                Text(g).foregroundStyle(Color.primary)
+                                Spacer()
+                                let n = e.abwesendGruppen.values.filter { $0 == g }.count
+                                if n > 0 { Text("\(n)").foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                    .onDelete { i in let weg = i.map { e.abwesendGruppenListe[$0] }; Task { await kern.zuordnungAendern { z in weg.forEach { z.loeschen($0) } } } }
+                    .onMove { von, nach in
+                        let liste = e.abwesendGruppenListe
+                        Task { await kern.zuordnungAendern { z in
+                            var l = liste; l.move(fromOffsets: von, toOffset: nach)
+                            z.gruppen = l + z.gruppen.filter { !l.contains($0) } // inzwischen anderswo neu angelegte bleiben hinten dran
+                        } }
+                    }
+                    Button { text = ""; neu = true } label: { Label("Neue Gruppe", systemImage: "plus") }
+                } footer: {
+                    Text("Antippen: umbenennen – die zugeordneten Personen ziehen mit. Die Gruppen und Zuordnungen liegen in der Nextcloud der Schule, so muss nicht jede Kollegin alles selbst zuordnen.")
+                }
+                Section {
+                    Button("Vorgabe der Schule ergänzen") {
+                        Task { await kern.zuordnungAendern { z in z.gruppen += Zuordnung.vorgabe.filter { !z.gruppen.contains($0) } } }
+                    }
+                } footer: { Text(Zuordnung.vorgabe.joined(separator: ", ")) }
+            }
+            .navigationTitle("Gruppen")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Fertig") { schliessen() } }
+            }
+            .alert("Gruppe umbenennen", isPresented: Binding(get: { umbenennen != nil }, set: { if !$0 { umbenennen = nil } })) {
+                TextField("Name", text: $text)
+                Button("Sichern") { if let alt = umbenennen { let t = text; Task { await kern.zuordnungAendern { $0.umbenennen(alt, t) } } }; umbenennen = nil }
+                Button("Abbrechen", role: .cancel) { umbenennen = nil }
+            }
+            .alert("Neue Gruppe", isPresented: $neu) {
+                TextField("z. B. Schulbegleitung", text: $text)
+                Button("Anlegen") {
+                    let t = text.trimmingCharacters(in: .whitespaces)
+                    if !t.isEmpty { Task { await kern.zuordnungAendern { z in if !z.gruppen.contains(t) { z.gruppen.append(t) } } } }
+                }
+                Button("Abbrechen", role: .cancel) {}
+            }
+            .task { await kern.zuordnungAbgleichen() }
         }
     }
 }
