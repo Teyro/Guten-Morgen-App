@@ -134,7 +134,7 @@ import MorgenKern
         return u.appendingPathComponent(id.map { $0.isLetter || $0.isNumber ? String($0) : "_" }.joined() + ".jpg")
     }
     /// Pseudo-Adresse für ein von Hand gesetztes Bild – läuft durch dieselben Ansichten wie mxc-Bilder
-    func eigenesBild(_ id: String) -> String? { eigeneBilder[id].map { "eigen://($0)/(id)" } }
+    func eigenesBild(_ id: String) -> String? { eigeneBilder[id].map { "eigen://\($0)/\(id)" } }
     /// Foto (verkleinert auf 512 px) als Profilbild dieser Person merken
     func setzeEigenesBild(_ id: String, daten: Data) -> Bool {
         guard let b = UIImage(data: daten) else { fehler = "Das Foto ließ sich nicht lesen."; return false }
