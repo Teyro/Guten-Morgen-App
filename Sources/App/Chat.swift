@@ -139,7 +139,8 @@ import MorgenKern
     func setzeEigenesBild(_ id: String, daten: Data) -> Bool {
         guard let b = UIImage(data: daten) else { fehler = "Das Foto ließ sich nicht lesen."; return false }
         let seite: CGFloat = 512, f = min(1, seite / max(b.size.width, b.size.height))
-        let klein = UIGraphicsImageRenderer(size: CGSize(width: b.size.width * f, height: b.size.height * f)).image { _ in b.draw(in: CGRect(x: 0, y: 0, width: b.size.width * f, height: b.size.height * f)) }
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1 // 512 Pixel, nicht 512 Punkte × Bildschirmfaktor
+        let klein = UIGraphicsImageRenderer(size: CGSize(width: b.size.width * f, height: b.size.height * f), format: format).image { _ in b.draw(in: CGRect(x: 0, y: 0, width: b.size.width * f, height: b.size.height * f)) }
         guard let jpg = klein.jpegData(compressionQuality: 0.85), (try? jpg.write(to: Self.eigeneDatei(id), options: .atomic)) != nil else { fehler = "Das Bild ließ sich nicht speichern."; return false }
         eigeneBilder[id] = Int(Date().timeIntervalSince1970 * 1000)
         UserDefaults.standard.set(eigeneBilder, forKey: "chatEigeneBilder")
