@@ -102,8 +102,17 @@ struct AbwesendAnsicht: View {
         // lange drücken: zuordnen oder ausgrauen (mit Rückfrage) – ein versehentlicher Tipp ändert nichts mehr
         .contextMenu {
             Menu("Zuordnen") {
-                ForEach(e.abwesendGruppenListe + e.klassenListe.filter { !e.abwesendGruppenListe.contains($0) }, id: \.self) { k in
-                    Button { zuordnen(a, k) } label: { if jetzt == k { Label(k, systemImage: "checkmark") } else { Text(k) } }
+                // zweistufig: Lehrkräfte, Erzieher/PdF … direkt, Klassen unter „Klasse 1“ … „Klasse 4“ und „VSK“
+                ForEach(Zuordnung.menue(e.abwesendGruppenListe + e.klassenListe.filter { !e.abwesendGruppenListe.contains($0) }), id: \.titel) { m in
+                    if m.gruppen == [m.titel] {
+                        Button { zuordnen(a, m.titel) } label: { if jetzt == m.titel { Label(m.titel, systemImage: "checkmark") } else { Text(m.titel) } }
+                    } else {
+                        Menu(m.gruppen.contains(jetzt ?? "") ? "\(m.titel) (\(jetzt!))" : m.titel) {
+                            ForEach(m.gruppen, id: \.self) { k in
+                                Button { zuordnen(a, k) } label: { if jetzt == k { Label(k, systemImage: "checkmark") } else { Text(k) } }
+                            }
+                        }
+                    }
                 }
                 Button("Andere …") { gruppenText = jetzt ?? ""; andereGruppe = a }
                 if jetzt != nil { Button("Zuordnung entfernen", role: .destructive) { zuordnen(a, nil) } }

@@ -11,8 +11,26 @@ public struct Zuordnung: Codable, Equatable, Sendable {
     public init(gruppen: [String] = Zuordnung.vorgabe, personen: [String: String] = [:]) { self.gruppen = gruppen; self.personen = personen }
 
     public static let datei = "DammAPP/zuordnung.json"
-    public static let vorgabe = ["Lehrkräfte", "Erzieher/PdF", "Schulbegleitung", "VSK 1", "VSK 2",
-                                 "1a", "1b", "1c", "2a", "2b", "2c", "3a", "3b", "3c", "4a", "4b", "4c"]
+    public static let vorgabe = ["Lehrkräfte", "Erzieher/PdF", "Schulbegleitung",
+                                 "1a", "1b", "1c", "2a", "2b", "2c", "3a", "3b", "3c", "4a", "4b", "4c", "VSK 1", "VSK 2"]
+
+    /// Oberbegriff fürs Menü: „2b“ → „Klasse 2“, „VSK 1“ → „VSK“, sonst nil (steht dann direkt im Menü)
+    public static func oberbegriff(_ g: String) -> String? {
+        let t = g.trimmingCharacters(in: .whitespaces)
+        if t.lowercased().hasPrefix("vs") { return "VSK" }
+        guard let r = t.range(of: #"^\d+\s*[A-Za-zÄÖÜäöü]"#, options: .regularExpression) else { return nil }
+        return "Klasse " + t[r].prefix { $0.isNumber }
+    }
+
+    /// Zweistufiges Menü in der Reihenfolge der Liste: (Titel, Gruppen) – eine Gruppe ohne Oberbegriff steht allein mit sich selbst als Titel
+    public static func menue(_ gruppen: [String]) -> [(titel: String, gruppen: [String])] {
+        var aus: [(titel: String, gruppen: [String])] = []
+        for g in gruppen {
+            let t = oberbegriff(g) ?? g
+            if let i = aus.firstIndex(where: { $0.titel == t }) { aus[i].gruppen.append(g) } else { aus.append((t, [g])) }
+        }
+        return aus
+    }
 
     /// Gruppe umbenennen – alle Personen ziehen mit
     public mutating func umbenennen(_ alt: String, _ neu: String) {
