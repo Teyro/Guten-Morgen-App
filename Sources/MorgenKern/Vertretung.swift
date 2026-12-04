@@ -177,7 +177,7 @@ public enum Vertretung {
 
     /// Datum nur, wenn es im Dateinamen steht („3. Mittwoch 411“ = 4.11., „Freitag_09.10.“)
     public static func nameDatum(_ name: String, _ zeit: Date) -> String? {
-        var n = name.replacingOccurrences(of: ".docx", with: "", options: .caseInsensitive)
+        var n = name.replacingOccurrences(of: #"\.(docx|odt)$"#, with: "", options: [.regularExpression, .caseInsensitive])
         if let r = n.range(of: #"^\s*\d\.\s*"#, options: .regularExpression) { n.removeSubrange(r) }
         var t = 0, m = 0
         if let r = n.range(of: #"\d{1,2}\.\d{1,2}"#, options: .regularExpression) {
@@ -201,14 +201,15 @@ public enum Vertretung {
             guard let href = treffer(#"<d:href>([^<]*)</d:href>"#, r).first,
                   let z = treffer(#"<d:getlastmodified>([^<]*)</d:getlastmodified>"#, r).first, let zeit = f.date(from: z) else { return nil }
             let name = (href.split(separator: "/").last.map(String.init) ?? "").removingPercentEncoding ?? ""
-            guard name.lowercased().hasSuffix(".docx"), !name.hasPrefix("~$") else { return nil }
+            // Word oder LibreOffice (.odt); Sperrdateien der Programme nicht
+            guard name.lowercased().hasSuffix(".docx") || name.lowercased().hasSuffix(".odt"), !name.hasPrefix("~$"), !name.hasPrefix(".~lock") else { return nil }
             return (name, zeit)
         }.sorted { $0.1 > $1.1 }.map { (name: $0.0, zeit: $0.1) }
     }
 
     // MARK: Word-Datei
 
-    /// word/document.xml aus der .docx (ZIP über das zentrale Verzeichnis, Deflate mit Compression)
+    /// word/document.xml aus der .docx bzw. content.xml aus der .odt (in Word-Form, siehe odtAlsWord) – ZIP über das zentrale Verzeichnis, Deflate mit Compression
     public static func dokument(_ b: Data) -> String? {
         let z = [UInt8](b)
         func u16(_ i: Int) -> Int { Int(z[i]) | Int(z[i + 1]) << 8 }
@@ -223,17 +224,20 @@ public enum Vertretung {
             guard p + 46 <= z.count, u32(p) == 0x02014b50 else { break }
             let methode = u16(p + 10), groesse = u32(p + 20), echt = u32(p + 24), nl = u16(p + 28), el = u16(p + 30), kl = u16(p + 32), lokal = u32(p + 42)
             let name = String(decoding: z[(p + 46)..<(p + 46 + nl)], as: UTF8.self)
-            if name == "word/document.xml" {
+            if name == "word/document.xml" || name == "content.xml" {
+                let odt = name == "content.xml"
                 let start = lokal + 30 + u16(lokal + 26) + u16(lokal + 28)
                 guard start + groesse <= z.count, echt < 40_000_000 else { return nil }
                 let roh = Data(z[start..<(start + groesse)])
-                if methode == 0 { return String(decoding: roh, as: UTF8.self) }
+                if methode == 0 { let t = String(decoding: roh, as: UTF8.self); return odt ? odtAlsWord(t) : t }
                 #if canImport(Compression)
                 var ziel = [UInt8](repeating: 0, count: echt + 64)
                 let n = roh.withUnsafeBytes { q in
                     compression_decode_buffer(&ziel, ziel.count, q.bindMemory(to: UInt8.self).baseAddress!, roh.count, nil, COMPRESSION_ZLIB)
                 }
-                return n > 0 ? String(decoding: ziel[0..<n], as: UTF8.self) : nil
+                guard n > 0 else { return nil }
+                let t = String(decoding: ziel[0..<n], as: UTF8.self)
+                return odt ? odtAlsWord(t) : t
                 #else
                 return nil
                 #endif
@@ -241,6 +245,73 @@ public enum Vertretung {
             p += 46 + nl + el + kl
         }
         return nil
+    }
+
+    // MARK: OpenDocument (.odt, LibreOffice)
+
+    /// content.xml einer .odt in dieselbe Form wie word/document.xml bringen (w:tbl/w:tr/w:tc mit Breite, w:p) –
+    /// so gilt die ganze Auswertung unverändert. Breiten aus den Spalten-Stilen (sonst gleich breit), verbundene Zellen
+    /// bekommen die Breite aller Rasterspalten, senkrecht verdeckte Zellen bleiben als leere Zelle stehen (Lage stimmt).
+    public static func odtAlsWord(_ xml: String) -> String {
+        func zahl(_ muster: String, _ s: String) -> Int? { treffer(muster, s).first.flatMap { Int($0) } }
+        var breiten: [String: Int] = [:]
+        let stile = try? NSRegularExpression(pattern: #"<style:style style:name="([^"]+)" style:family="table-column"[^>]*>([\s\S]*?)</style:style>"#)
+        let ns = xml as NSString
+        for m in stile?.matches(in: xml, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            let name = ns.substring(with: m.range(at: 1)), inhalt = ns.substring(with: m.range(at: 2))
+            guard let w = treffer(#"style:column-width="([\d.]+(?:cm|mm|in|pt))""#, inhalt).first,
+                  let r = w.range(of: #"[a-z]+$"#, options: .regularExpression), let v = Double(w[..<r.lowerBound]) else { continue }
+            breiten[name] = Int(v * ["cm": 567, "mm": 56.7, "in": 1440, "pt": 20][String(w[r]), default: 20])
+        }
+        func absatz(_ inneres: String) -> String {
+            var t = inneres.replacingOccurrences(of: #"<text:s(?: [^>]*)?/>|<text:tab/>|<text:line-break/>"#, with: " ", options: .regularExpression)
+            t = t.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            return "<w:p><w:r><w:t>" + t + "</w:t></w:r></w:p>" // Entitäten bleiben wie im Original (text() löst sie auf)
+        }
+        func absaetze(_ s: String) -> String {
+            treffer(#"<text:(?:p|h)(?: [^>]*)?>([\s\S]*?)</text:(?:p|h)>"#, s).map(absatz).joined()
+        }
+        func tabelle(_ t: String) -> String {
+            var raster: [Int] = []
+            for a in treffer(#"<table:table-column([^>]*)/?>"#, t) {
+                let stil = treffer(#"table:style-name="([^"]+)""#, a).first
+                for _ in 0..<min(zahl(#"table:number-columns-repeated="(\d+)""#, a) ?? 1, 200) { raster.append(stil.flatMap { breiten[$0] } ?? 1000) }
+            }
+            func breite(_ von: Int, _ n: Int) -> Int { (von..<(von + n)).reduce(0) { $0 + (raster.indices.contains($1) ? raster[$1] : 1000) } }
+            var aus = "<w:tbl>"
+            for zeile in treffer(#"<table:table-row(?: [^>]*)?>([\s\S]*?)</table:table-row>"#, t) {
+                aus += "<w:tr>"
+                var spalte = 0, verbundenBis = 0
+                let zellen = try? NSRegularExpression(pattern: #"<table:(table-cell|covered-table-cell)((?:[^>/]|/(?!>))*)(?:/>|>([\s\S]*?)</table:\1>)"#)
+                let zs = zeile as NSString
+                for z in zellen?.matches(in: zeile, range: NSRange(location: 0, length: zs.length)) ?? [] {
+                    let art = zs.substring(with: z.range(at: 1)), attr = zs.substring(with: z.range(at: 2))
+                    let inhalt = z.range(at: 3).location == NSNotFound ? "" : zs.substring(with: z.range(at: 3))
+                    let wdh = min(zahl(#"table:number-columns-repeated="(\d+)""#, attr) ?? 1, 200)
+                    for _ in 0..<wdh {
+                        if art == "covered-table-cell" {
+                            // waagerecht verbunden: steckt schon in der Breite der Zelle davor; senkrecht: leere Zelle
+                            if spalte >= verbundenBis { aus += "<w:tc><w:tcPr><w:tcW w:w=\"\(breite(spalte, 1))\"/></w:tcPr></w:tc>" }
+                            spalte += 1; continue
+                        }
+                        let span = max(1, zahl(#"table:number-columns-spanned="(\d+)""#, attr) ?? 1)
+                        aus += "<w:tc><w:tcPr><w:tcW w:w=\"\(breite(spalte, span))\"/></w:tcPr>" + absaetze(inhalt) + "</w:tc>"
+                        verbundenBis = spalte + span
+                        spalte += 1
+                    }
+                }
+                aus += "</w:tr>"
+            }
+            return aus + "</w:tbl>"
+        }
+        let body = xml.range(of: "<office:body>").map { String(xml[$0.upperBound...]) } ?? xml
+        // Tabellen und Absätze dazwischen in der Reihenfolge des Dokuments
+        var aus = "<w:document><w:body>", rest = body[...]
+        while let a = rest.range(of: #"<table:table [^>]*>"#, options: .regularExpression), let e = rest.range(of: "</table:table>", range: a.upperBound..<rest.endIndex) {
+            aus += absaetze(String(rest[..<a.lowerBound])) + tabelle(String(rest[a.upperBound..<e.lowerBound]))
+            rest = rest[e.upperBound...]
+        }
+        return aus + absaetze(String(rest)) + "</w:body></w:document>"
     }
 
     struct Zelle { var text: String; var xml: String; var von: Int; var bis: Int; var mitte: Double { Double(von + bis) / 2 } }

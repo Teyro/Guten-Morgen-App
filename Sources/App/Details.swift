@@ -268,7 +268,7 @@ struct VertretungAnsicht: View {
                                 .font(.callout).foregroundStyle(.orange)
                         }
                     }
-                    if !p.datei.isEmpty { LabeledContent("Datei", value: p.datei.replacingOccurrences(of: ".docx", with: "")) }
+                    if !p.datei.isEmpty { LabeledContent("Datei", value: p.datei.replacingOccurrences(of: #"\.(docx|odt)$"#, with: "", options: .regularExpression)) }
                 }
                 Section("Für dich (\(e.kuerzel))") {
                     if p.fehlt { Label("Du bist als fehlend eingetragen", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
