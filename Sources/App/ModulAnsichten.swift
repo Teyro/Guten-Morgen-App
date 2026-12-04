@@ -102,7 +102,7 @@ struct AbwesendAnsicht: View {
         // lange drücken: zuordnen oder ausgrauen (mit Rückfrage) – ein versehentlicher Tipp ändert nichts mehr
         .contextMenu {
             Menu("Zuordnen") {
-                // zweistufig: Lehrkräfte, Erzieher/PdF … direkt, Klassen unter „Klasse 1“ … „Klasse 4“ und „VSK“
+                // zweistufig: Lehrkräfte, Erzieher/PTF … direkt, Klassen unter „Klasse 1“ … „Klasse 4“ und „VSK“
                 ForEach(Zuordnung.menue(e.abwesendGruppenListe + e.klassenListe.filter { !e.abwesendGruppenListe.contains($0) }), id: \.titel) { m in
                     if m.gruppen == [m.titel] {
                         Button { zuordnen(a, m.titel) } label: { if jetzt == m.titel { Label(m.titel, systemImage: "checkmark") } else { Text(m.titel) } }

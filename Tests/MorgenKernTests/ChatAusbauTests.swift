@@ -336,9 +336,19 @@ final class ZuordnungTests: XCTestCase {
 final class ZuordnungMenueTests: XCTestCase {
     func testKlassenUnterOberbegriffen() {
         let m = Zuordnung.menue(Zuordnung.vorgabe + ["10a"])
-        XCTAssertEqual(m.map(\.titel), ["Lehrkräfte", "Erzieher/PdF", "Schulbegleitung", "Klasse 1", "Klasse 2", "Klasse 3", "Klasse 4", "VSK", "Klasse 10"])
+        XCTAssertEqual(m.map(\.titel), ["Lehrkräfte", "Erzieher/PTF", "Schulbegleitung", "Klasse 1", "Klasse 2", "Klasse 3", "Klasse 4", "VSK", "Klasse 10"])
         XCTAssertEqual(m.first { $0.titel == "Klasse 2" }?.gruppen, ["2a", "2b", "2c"])
         XCTAssertEqual(m.first { $0.titel == "VSK" }?.gruppen, ["VSK 1", "VSK 2"])
         XCTAssertEqual(m.first?.gruppen, ["Lehrkräfte"])
+    }
+}
+
+final class ZuordnungBereinigtTests: XCTestCase {
+    func testAlteSchreibweise() {
+        let alt = Zuordnung(gruppen: ["Lehrkräfte", "Erzieher/PdF"], personen: ["kim": "Erzieher/PdF"])
+        let z = Zuordnung.zusammen(nextcloud: alt, lokal: Zuordnung(), ersterAbgleich: false)
+        XCTAssertEqual(z.gruppen, ["Lehrkräfte", "Erzieher/PTF"])
+        XCTAssertEqual(z.personen["kim"], "Erzieher/PTF")
+        XCTAssertEqual(Zuordnung(gruppen: ["A"]).bereinigt.gruppen, ["A"]) // ohne alte Schreibweise unverändert
     }
 }

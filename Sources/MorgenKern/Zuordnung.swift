@@ -1,6 +1,6 @@
 import Foundation
 
-/// Gruppen für die Abwesenheiten (Lehrkräfte, Erzieher/PdF, VSK 1, 2a …) und wer zu welcher Gruppe gehört.
+/// Gruppen für die Abwesenheiten (Lehrkräfte, Erzieher/PTF, VSK 1, 2a …) und wer zu welcher Gruppe gehört.
 /// Liegt für alle Geräte in der Nextcloud der Schule (DammAPP/zuordnung.json) – so muss nicht jede Kollegin alles von Hand zuordnen.
 public struct Zuordnung: Codable, Equatable, Sendable {
     /// Reihenfolge = Reihenfolge in der Liste
@@ -11,7 +11,7 @@ public struct Zuordnung: Codable, Equatable, Sendable {
     public init(gruppen: [String] = Zuordnung.vorgabe, personen: [String: String] = [:]) { self.gruppen = gruppen; self.personen = personen }
 
     public static let datei = "DammAPP/zuordnung.json"
-    public static let vorgabe = ["Lehrkräfte", "Erzieher/PdF", "Schulbegleitung",
+    public static let vorgabe = ["Lehrkräfte", "Erzieher/PTF", "Schulbegleitung",
                                  "1a", "1b", "1c", "2a", "2b", "2c", "3a", "3b", "3c", "4a", "4b", "4c", "VSK 1", "VSK 2"]
 
     /// Oberbegriff fürs Menü: „2b“ → „Klasse 2“, „VSK 1“ → „VSK“, sonst nil (steht dann direkt im Menü)
@@ -41,6 +41,15 @@ public struct Zuordnung: Codable, Equatable, Sendable {
         for (k, g) in personen where g == alt { personen[k] = neu }
     }
 
+    /// Alte Schreibweisen korrigieren (26.12.5/26.12.6 hieß es fälschlich „Erzieher/PdF“) – auch in der Datei der Nextcloud
+    public var bereinigt: Zuordnung {
+        let alt = "Erzieher/PdF", neu = "Erzieher/PTF"
+        guard gruppen.contains(alt) || personen.values.contains(alt) else { return self }
+        var z = self
+        if z.gruppen.contains(alt) { z.umbenennen(alt, neu) } else { for (k, g) in z.personen where g == alt { z.personen[k] = neu } }
+        return z
+    }
+
     /// Gruppe löschen – ihre Personen sind dann wieder ohne Zuordnung (bzw. in ihrer IServ-Klasse)
     public mutating func loeschen(_ g: String) {
         gruppen.removeAll { $0 == g }
@@ -49,9 +58,9 @@ public struct Zuordnung: Codable, Equatable, Sendable {
 
     /// Erster Abgleich: die Nextcloud gewinnt, eigene Gruppen und Zuordnungen kommen dazu; danach gilt die Nextcloud
     public static func zusammen(nextcloud: Zuordnung?, lokal: Zuordnung, ersterAbgleich: Bool) -> Zuordnung {
-        guard let n = nextcloud else { return lokal } // Datei fehlt noch: eigener Stand wird der erste
-        guard ersterAbgleich else { return n }
-        return Zuordnung(gruppen: n.gruppen + lokal.gruppen.filter { !n.gruppen.contains($0) }, personen: n.personen.merging(lokal.personen) { a, _ in a })
+        guard let n = nextcloud else { return lokal.bereinigt } // Datei fehlt noch: eigener Stand wird der erste
+        guard ersterAbgleich else { return n.bereinigt }
+        return Zuordnung(gruppen: n.gruppen + lokal.gruppen.filter { !n.gruppen.contains($0) }, personen: n.personen.merging(lokal.personen) { a, _ in a }).bereinigt
     }
 
     public static func lesen(_ d: Data) -> Zuordnung? { try? JSONDecoder().decode(Zuordnung.self, from: d) }
