@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 import MorgenKern
 
 /// Liquid Glass ab iOS 26, sonst Milchglas
@@ -255,6 +256,8 @@ struct MensaAnsicht: View {
 /// Vertretungsplan ganz: meine Einträge mit Haus, Aufsicht, Hinweise, wer fehlt (mit Namen aus dem Kollegium)
 struct VertretungAnsicht: View {
     @Bindable var kern: Kern
+    @State private var vorschau: URL?
+    @State private var laedt = ""
 
     var body: some View {
         let e = kern.einstellungen
@@ -268,7 +271,33 @@ struct VertretungAnsicht: View {
                                 .font(.callout).foregroundStyle(.orange)
                         }
                     }
-                    if !p.datei.isEmpty { LabeledContent("Datei", value: p.datei.replacingOccurrences(of: #"\.(docx|odt)$"#, with: "", options: .regularExpression)) }
+                    if !p.datei.isEmpty {
+                        LabeledContent("Datei", value: p.datei.replacingOccurrences(of: #"\.(docx|odt)$"#, with: "", options: .regularExpression))
+                        // Original zum Ansehen/Teilen und als PDF (aus der Tabelle des Plans – geht für .docx und .odt gleich)
+                        HStack {
+                            Button { Task { await original(p.datei, pdf: false) } } label: { Label("Original öffnen", systemImage: "doc.text") }
+                            Spacer()
+                            Button { Task { await original(p.datei, pdf: true) } } label: { Label("Als PDF", systemImage: "doc.richtext") }
+                        }
+                        .buttonStyle(.bordered).disabled(!laedt.isEmpty)
+                        if !laedt.isEmpty { Text(laedt).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                // wer fehlt, gleich oben und groß – das will man morgens als Erstes wissen
+                if !p.fehlen.isEmpty || !p.ausserListe.isEmpty {
+                    Section {
+                        if !p.fehlen.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text("\(p.fehlen.count)").font(.system(size: 40, weight: .bold, design: .rounded)).foregroundStyle(.red)
+                                Text(p.fehlen.count == 1 ? "fehlt" : "fehlen").font(.title2.weight(.semibold))
+                            }
+                            ForEach(p.fehlen, id: \.self) { k in kollege(k, e).font(.title3) }
+                        }
+                        if !p.ausserListe.isEmpty {
+                            Text("Außer Haus (\(p.ausserListe.count))").font(.title3.weight(.semibold)).foregroundStyle(.orange).padding(.top, 4)
+                            ForEach(p.ausserListe, id: \.self) { k in kollege(k, e).font(.title3) }
+                        }
+                    }
                 }
                 Section("Für dich (\(e.kuerzel))") {
                     if p.fehlt { Label("Du bist als fehlend eingetragen", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
@@ -293,12 +322,6 @@ struct VertretungAnsicht: View {
                 if !p.alleHinweise.isEmpty {
                     Section("Wichtig (für alle)") { ForEach(p.alleHinweise, id: \.self) { Text(Kuerzel.ersetzt($0, e.kollegium)).font(.callout) } }
                 }
-                if !p.fehlen.isEmpty {
-                    Section("Es fehlen (\(p.fehlen.count))") { ForEach(p.fehlen, id: \.self) { k in kollege(k, e) } }
-                }
-                if !p.ausserListe.isEmpty {
-                    Section("Außer Haus") { ForEach(p.ausserListe, id: \.self) { k in kollege(k, e) } }
-                }
             } else {
                 Text(kern.vertretungFehler.isEmpty ? "Noch kein Vertretungsplan geladen." : kern.vertretungFehler).foregroundStyle(.secondary)
                 // morgens oft schneller als der Plan im Ordner
@@ -311,6 +334,25 @@ struct VertretungAnsicht: View {
         .background(Hintergrund(farbton: kern.farbton))
         .navigationTitle("Vertretung")
         .refreshable { await kern.aktualisieren() }
+        .quickLookPreview($vorschau)
+    }
+
+    /// Original laden und zeigen (Teilen-Knopf in der Vorschau) – oder daraus ein PDF der Tabelle machen
+    private func original(_ name: String, pdf: Bool) async {
+        laedt = pdf ? "PDF wird erstellt …" : "Wird geladen …"
+        defer { laedt = "" }
+        do {
+            let d = try await Vertretung.originalLaden(link: kern.einstellungen.vertretungLink, passwort: kern.freigabePasswort, name: name)
+            let ordner = FileManager.default.temporaryDirectory
+            if !pdf {
+                let u = ordner.appendingPathComponent(name); try d.write(to: u); vorschau = u; return
+            }
+            guard let xml = Vertretung.dokument(d) else { kern.meldung = "Die Datei ließ sich nicht lesen."; return }
+            let titel = name.replacingOccurrences(of: #"\.(docx|odt)$"#, with: "", options: .regularExpression)
+            let u = ordner.appendingPathComponent(titel + ".pdf")
+            try await PlanPDF.erstellen(html: Vertretung.tabelleHtml(xml, titel: "Vertretungsplan – " + titel)).write(to: u)
+            vorschau = u
+        } catch { kern.meldung = "Vertretungsplan nicht geladen: " + error.localizedDescription }
     }
 
     /// Nur über mich: wie oft war ich rot (außerplanmäßig) eingeteilt – diesen Monat und dieses Schuljahr
@@ -418,5 +460,30 @@ struct KuerzelTabelle: View {
         .navigationTitle("Kürzel-Tabelle")
         .refreshable { await kern.kuerzelAbgleichen() }
         .task { await kern.kuerzelAbgleichen() }
+    }
+}
+
+/// HTML → PDF (A4 quer, über WebKit) – für den Vertretungsplan aus .docx oder .odt
+@MainActor enum PlanPDF {
+    static func erstellen(html: String) async throws -> Data {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 842, height: 595))
+        let warten = Laden()
+        web.navigationDelegate = warten
+        web.loadHTMLString(html, baseURL: nil)
+        try await warten.fertig()
+        let c = WKPDFConfiguration()
+        c.rect = CGRect(x: 0, y: 0, width: 842, height: (try? await web.evaluateJavaScript("document.body.scrollHeight") as? CGFloat).flatMap { $0 } ?? 595)
+        return try await web.pdf(configuration: c)
+    }
+
+    private final class Laden: NSObject, WKNavigationDelegate {
+        private var weiter: CheckedContinuation<Void, Error>?
+        private var erledigt = false
+        func fertig() async throws {
+            if erledigt { return }
+            try await withCheckedThrowingContinuation { weiter = $0 }
+        }
+        func webView(_ w: WKWebView, didFinish n: WKNavigation!) { erledigt = true; weiter?.resume(); weiter = nil }
+        func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { erledigt = true; weiter?.resume(throwing: e); weiter = nil }
     }
 }

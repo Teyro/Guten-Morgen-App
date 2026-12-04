@@ -129,6 +129,41 @@ public enum Vertretung {
         return b.plan
     }
 
+    /// Originaldatei des Plans aus der Freigabe laden (zum Ansehen oder Teilen)
+    public static func originalLaden(link: String, passwort: String = "", name: String) async throws -> Data {
+        guard let teile = zerlege(link), let pfad = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { throw URLError(.badURL) }
+        let auth = "Basic " + Data("\(teile.token):\(passwort)".utf8).base64EncodedString()
+        for basis in ["\(teile.host)/public.php/dav/files/\(teile.token)/", "\(teile.host)/public.php/webdav/"] {
+            guard let url = URL(string: basis + pfad) else { continue }
+            let (d, s) = try await Netz.daten(url, kopf: ["Authorization": auth], zeit: 30)
+            if s == 200 { return d }
+            if s == 401 { throw URLError(.userAuthenticationRequired) }
+        }
+        throw URLError(.fileDoesNotExist)
+    }
+
+    /// Der Plan als schlichte HTML-Tabelle (aus .docx oder .odt) – Grundlage für „Als PDF“. Zellbreiten wie im Original.
+    public static func tabelleHtml(_ xml: String, titel: String) -> String {
+        func esc(_ t: String) -> String { t.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") }
+        var h = "<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><style>body{font:11px -apple-system,Helvetica;margin:18px}h1{font-size:15px}table{border-collapse:collapse;width:100%;table-layout:fixed;margin-bottom:14px}td{border:1px solid #999;padding:3px 4px;vertical-align:top;word-wrap:break-word}</style></head><body><h1>" + esc(titel) + "</h1>"
+        for tbl in treffer(#"<w:tbl[ >][\s\S]*?</w:tbl>"#, xml, gruppe: 0) {
+            let z = zeilen(tbl)
+            // gemeinsames Raster aus allen Zellgrenzen: jede Zelle überspannt so viele Rasterspalten wie im Original
+            let grenzen = Array(Set(z.flatMap { $0.flatMap { [$0.von, $0.bis] } })).sorted()
+            let gesamt = Double(max(1, (grenzen.last ?? 1) - (grenzen.first ?? 0)))
+            h += "<table><colgroup>" + zip(grenzen, grenzen.dropFirst()).map { "<col style=\"width:\(String(format: "%.2f", Double($1 - $0) * 100 / gesamt))%\">" }.joined() + "</colgroup>"
+            for zeile in z {
+                h += "<tr>" + zeile.filter { grenzen.count < 2 || $0.bis > $0.von }.map { c in
+                    let absaetze = treffer(#"<w:p[ >][\s\S]*?</w:p>"#, c.xml, gruppe: 0).map(text).filter { !$0.isEmpty }
+                    let span = max(1, grenzen.filter { $0 > c.von && $0 <= c.bis }.count)
+                    return "<td colspan=\"\(span)\">" + absaetze.map(esc).joined(separator: "<br>") + "</td>"
+                }.joined() + "</tr>"
+            }
+            h += "</table>"
+        }
+        return h + "</body></html>"
+    }
+
     public struct Kandidat: Sendable { public var name: String; public var zeit: Date; public var rang: Int; public var abstand: Double; public var tag: String? }
 
     /// Wochentag im Dateinamen (1 = Montag … 5 = Freitag) oder 0
