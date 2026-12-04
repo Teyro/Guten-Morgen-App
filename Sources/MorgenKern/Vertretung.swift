@@ -342,6 +342,7 @@ public enum Vertretung {
             guard i > kopfI, !titel.isEmpty, !t.hasPrefix("wichtig") else { continue }
             p.belegt += z.dropFirst().filter { !$0.text.isEmpty }.count
             let geteilt = z.dropFirst().filter { $0.text == "A" }.flatMap { c in kopf.filter { $0.von < c.bis && $0.bis > c.von }.map(\.text) }
+                .filter { !$0.replacingOccurrences(of: " ", with: "").lowercased().hasPrefix("vs") }   // die VSK wird niemals aufgeteilt
             if !geteilt.isEmpty {
                 let nr = titel.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
                 var a = p.aufteilung ?? [:]
