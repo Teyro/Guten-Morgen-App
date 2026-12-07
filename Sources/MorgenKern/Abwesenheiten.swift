@@ -363,13 +363,13 @@ public extension Abwesenheiten {
             links = ids.filter { gesehen.insert($0).inserted }.flatMap { [s.basis + "/iserv/absence/\($0)", s.basis + "/iserv/absence/show/\($0)"] }
         }
         var b = bekannt, neu = 0, gelesen = 0
-        var verworfen: [String: Bool] = [:]   // Muster „…/show/“ vs. ohne: das, was nicht klappt, nicht weiter probieren
+        var verworfen = Set<Bool>()   // Muster „…/show/“ vs. ohne: das, was nicht klappt, nicht weiter probieren
         for l in links where b[l] == nil && neu < max {
             let art = l.contains("/show/")
-            if verworfen[art] == true { continue }
+            if verworfen.contains(art) { continue }
             neu += 1
             if let seite = try? await s.hole(l), seite.status < 400, let d = ausDetail(seite.body) { b[l] = d; gelesen += 1 }
-            else if geraten && gelesen == 0 && neu >= 2 { verworfen[art] = true }
+            else if geraten && gelesen == 0 && neu >= 2 { verworfen.insert(art) }
         }
         let info = "Detailseiten: \(links.count) gefunden, \(gelesen) neu gelesen, \(b.count) gemerkt"
         return (zuordnen(b), b, info)
