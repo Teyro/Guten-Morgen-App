@@ -2,7 +2,7 @@ import XCTest
 @testable import MorgenKern
 
 /// Meldezeit „Erstellt am“ von der IServ-Detailseite (echte Seite 05.12.2026: Name, Abwesenheitszeit, Erstellt am als eigene Zeilen)
-final class MeldezeitTests: XCTestCase {
+final class MeldezeitDetailTests: XCTestCase {
     func testDetailMitDivs() {
         let html = """
         <h1>Lisa Muster-Beispiel — 04.12.2026 - 09.12.2026</h1>
