@@ -69,7 +69,7 @@ public final class IServ: @unchecked Sendable {
         sitzung = URLSession(configuration: k)
     }
 
-    var basis: String { "https://" + zugang.server }
+    public var basis: String { "https://" + zugang.server }
 
     /// „https://schule.de/iserv/…“ → „schule.de“
     public static func bereinige(_ s: String) -> String {
