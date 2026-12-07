@@ -149,10 +149,8 @@ struct WolkeAnsicht: View {
     @State private var fotos: [PhotosPickerItem] = []
     @State private var dateiWahl = false
 
-    private var zugang: Nextcloud? {
-        let e = kern.einstellungen
-        return kern.nextcloudBereit ? Nextcloud(server: e.nextcloudServer, benutzer: e.nextcloudBenutzer, passwort: kern.nextcloudPasswort) : nil
-    }
+    /// Die eigene Wolke (persönliches Konto, mit IServ angemeldet) – nicht der gemeinsame Schul-Zugang
+    private var zugang: Nextcloud? { kern.wolke?.zugang }
     private func voll(_ d: Nextcloud.Datei) -> String { d.pfad ?? (pfad.isEmpty ? d.name : pfad + "/" + d.name) }
 
     private var sichtbar: [Nextcloud.Datei] {
@@ -164,7 +162,8 @@ struct WolkeAnsicht: View {
     var body: some View {
         List {
             if zugang == nil {
-                ContentUnavailableView("Wolke nicht eingerichtet", systemImage: "icloud.slash", description: Text("Die Nextcloud der Schule wird in den Einstellungen → Schule eingetragen (oder mit dem Schul-Code im Einrichtungs-Assistenten)."))
+                ContentUnavailableView("Wolke nicht verbunden", systemImage: "icloud.slash", description: Text("Melde dich einmal mit deinem IServ-Benutzer und -Passwort an – wie in der Nextcloud-App. Die App bekommt dafür ein eigenes App-Passwort."))
+                WolkeAnmelden(kern: kern)
             }
             if !fehler.isEmpty { Label(fehler, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout) }
             if let arbeit { HStack { ProgressView(); Text(arbeit).foregroundStyle(.secondary) } }
@@ -183,6 +182,7 @@ struct WolkeAnsicht: View {
         .task(id: suche) { await suchen() }
         .refreshable { await laden() }
         .task { if !geladen { await laden() } }
+        .onChange(of: kern.wolke?.kennung) { Task { await laden() } }
         .toolbar {
             if zugang != nil {
                 ToolbarItem(placement: .primaryAction) {
@@ -430,5 +430,53 @@ struct WolkeZeile: View {
         guard let d = try? await n.vorschau(p, groesse: 120), let b = UIImage(data: d) else { return }
         Self.speicher.setObject(b, forKey: schluessel)
         bild = b
+    }
+}
+
+
+/// „Mit IServ anmelden“: Nextcloud-Anmeldeseite in Safari (SAML → IServ), die App wartet auf das App-Passwort
+struct WolkeAnmelden: View {
+    let kern: Kern
+    @State private var laeuft: Task<Void, Never>?
+    @State private var fehler = ""
+
+    var body: some View {
+        if let w = kern.wolke {
+            LabeledContent("Wolke", value: w.benutzer)
+            Button("Von der Wolke abmelden", role: .destructive) {
+                let z = w.zugang
+                kern.wolke = nil
+                Task { await z.abmelden() }
+            }
+        } else {
+            Button {
+                laeuft?.cancel()
+                laeuft = Task { await anmelden() }
+            } label: {
+                HStack {
+                    Label("Mit IServ anmelden", systemImage: "person.badge.key")
+                    if laeuft != nil { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(kern.wolkeServer.isEmpty)
+            if kern.wolkeServer.isEmpty { Text("Erst den IServ-Server eintragen.").font(.footnote).foregroundStyle(.secondary) }
+            if !fehler.isEmpty { Text(fehler).font(.footnote).foregroundStyle(.orange) }
+        }
+    }
+
+    private func anmelden() async {
+        defer { laeuft = nil }
+        fehler = ""
+        do {
+            let st = try await Nextcloud.anmeldungStarten(server: kern.wolkeServer, name: Marke.schule ? "DammAPP (iPhone)" : "GutenMorgen (iPhone)")
+            SafariSeite.zeigen(st.seite)
+            let a = try await Nextcloud.anmeldungAbwarten(st)
+            SafariSeite.schliessen()
+            kern.wolke = a
+            kern.meldung = "Mit der Wolke verbunden"
+        } catch is CancellationError {
+        } catch {
+            fehler = error.localizedDescription
+        }
     }
 }

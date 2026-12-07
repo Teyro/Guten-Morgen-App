@@ -372,6 +372,18 @@ public final class IServ: @unchecked Sendable {
 
 /// Kleine HTML-Werkzeuge (ohne Bibliothek – wie in den Skripten)
 public enum HTML {
+    /// Nur der Aufbau einer Seite für die Fehlersuche: Texte und lange/beschreibende Attribute raus (keine Namen), Skripte gekürzt
+    public static func aufbau(_ html: String, hoechstens: Int = 60_000) -> String {
+        var s = html
+        func ersetze(_ muster: String, _ mit: String) { s = s.replacingOccurrences(of: muster, with: mit, options: [.regularExpression, .caseInsensitive]) }
+        ersetze(#"(<script[^>]*>)([\s\S]{0,300})[\s\S]*?(</script>)"#, "$1$2…$3")
+        ersetze(#"(<style[^>]*>)[\s\S]*?(</style>)"#, "$1$2")
+        ersetze(#">[^<]*[^\s<][^<]*<"#, ">…<")
+        ersetze(#"\s(title|alt|aria-label|placeholder|data-original-title|data-content)=("[^"]*"|'[^']*')"#, " $1=\"…\"")
+        ersetze(#"=("[^"]{100,}"|'[^']{100,}')"#, "=\"…\"")
+        return String(s.prefix(hoechstens))
+    }
+
     /// Alle Treffer (Gruppe 1, sonst ganzer Treffer), Groß-/Kleinschreibung egal
     public static func alle(_ muster: String, _ s: String) -> [String] {
         let ns = s as NSString

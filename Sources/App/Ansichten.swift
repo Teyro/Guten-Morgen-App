@@ -139,9 +139,7 @@ struct HauptAnsicht: View {
             Task { await kern.aktualisieren() }
             if kern.einstellungen.gehaltAuto { GehaltDienst.shared.pruefen() }
             // Wolke: in der Dateien-App Geändertes hochladen
-            if kern.nextcloudBereit && !kern.vorschau {
-                let e = kern.einstellungen
-                let n = Nextcloud(server: e.nextcloudServer, benutzer: e.nextcloudBenutzer, passwort: kern.nextcloudPasswort)
+            if let n = kern.wolke?.zugang, !kern.vorschau {
                 Task { if let m = await WolkeAbgleich.abgleichen(n) { kern.meldung = m } }
             }
         }
@@ -746,6 +744,10 @@ struct EinstellungenAnsicht: View {
             } header: { Text("Nextcloud der Schule") } footer: { Text("Kommt mit dem Schul-Code im Einrichtungs-Assistenten von selbst. Ohne eigenen Untis-Zugang holt die App deinen Stundenplan aus der Untis-Sicherung dort – eine Übergangslösung, die später abgeschaltet wird; ein eigener Untis-Zugang wird empfohlen und hat immer Vorrang.") }
 
             Section {
+                WolkeAnmelden(kern: kern)
+            } header: { Text("Meine Wolke") } footer: { Text("Deine eigenen Dateien in der Nextcloud der Schule (\(kern.wolkeServer.isEmpty ? "cloudfiles.…schuldock.de" : kern.wolkeServer)). Angemeldet wird einmal mit deinem IServ-Benutzer und -Passwort; die App bekommt ein eigenes App-Passwort, das du in der Nextcloud unter „Geräte & Sitzungen“ jederzeit widerrufen kannst.") }
+
+            Section {
                 Toggle("WebUntis verbinden", isOn: $k.einstellungen.untisAn)
                 if kern.einstellungen.untisAn {
                     if QRScanner.verfuegbar { Button { scannen = true } label: { Label("QR-Code „Untis Mobile“ scannen", systemImage: "qrcode.viewfinder") } }
@@ -1105,6 +1107,12 @@ enum SafariSeite {
         let s = SFSafariViewController(url: url)
         s.modalPresentationStyle = .pageSheet
         oben.present(s, animated: true)
+    }
+    /// Offene Safari-Seite wieder schließen (z. B. nach der Nextcloud-Anmeldung)
+    @MainActor static func schliessen() {
+        let szene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        var v = szene?.keyWindow?.rootViewController
+        while let p = v?.presentedViewController { if p is SFSafariViewController { p.dismiss(animated: true); return }; v = p }
     }
 }
 

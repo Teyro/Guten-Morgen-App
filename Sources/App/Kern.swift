@@ -26,6 +26,11 @@ final class Kern {
     var schulOrdnerPasswort: String { didSet { if !vorschau { Schluesselbund.speichern(schulOrdnerPasswort, "schulOrdner") } } }
     /// App-Passwort der Schul-Nextcloud (aus den Schul-Vorgaben oder von Hand)
     var nextcloudPasswort: String { didSet { if !vorschau { Schluesselbund.speichern(nextcloudPasswort, "nextcloud") } } }
+    /// Eigene Wolke: persönlicher Nextcloud-Zugang (im Browser mit IServ angemeldet, eigenes App-Passwort) – als JSON im Schlüsselbund
+    var wolke: Nextcloud.Anmeldung? = nil {
+        didSet { if !vorschau { Schluesselbund.speichern(wolke.flatMap { (try? JSONEncoder().encode($0)).map { String(decoding: $0, as: UTF8.self) } } ?? "", "wolke") } }
+    }
+    var wolkeServer: String { Nextcloud.cloudServer(einstellungen.nextcloudServer, iserv: einstellungen.iservServer) }
     var nextcloudBereit: Bool { !einstellungen.nextcloudServer.isEmpty && !einstellungen.nextcloudBenutzer.isEmpty && !nextcloudPasswort.isEmpty }
     var untis: UntisStand? { didSet { merke(untis, "untisStand") } }
     /// Stundenpläne anderer: Favoriten (Herz), gefundene Klassen/Lehrkräfte/Räume, offene Sitzung bzw. die Sicherung als Rückfall
@@ -146,6 +151,8 @@ final class Kern {
         var gelesen = UserDefaults.standard.string(forKey: "einstellungen").flatMap(MorgenEinstellungen.aus(json:)) ?? MorgenEinstellungen()
         // 2.10: Widget einmalig auf den Apple-Stil (Liquid Glass) – alte Farbverläufe wirkten fremd; Farbe bleibt wählbar
         if !UserDefaults.standard.bool(forKey: "widgetGlas") { gelesen.farbton = "system"; UserDefaults.standard.set(true, forKey: "widgetGlas") }
+        // 26.12.9: Schuldock-Nextcloud heißt cloudfiles.<IServ> – „s5586.schuldock.de“ allein ist IServ
+        if !gelesen.nextcloudServer.isEmpty { gelesen.nextcloudServer = Nextcloud.cloudServer(gelesen.nextcloudServer, iserv: gelesen.iservServer) }
         if Marke.schule { gelesen.nurSchule() }   // DammAPP: Persönliches bleibt aus, auch nach einem Import
         einstellungen = gelesen
         token = Schluesselbund.lesen("token") ?? ""
@@ -158,6 +165,7 @@ final class Kern {
         untisSchluessel = Schluesselbund.lesen("untisSchluessel") ?? ""
         schulOrdnerPasswort = Schluesselbund.lesen("schulOrdner") ?? ""
         nextcloudPasswort = Schluesselbund.lesen("nextcloud") ?? ""
+        wolke = Schluesselbund.lesen("wolke").flatMap { try? JSONDecoder().decode(Nextcloud.Anmeldung.self, from: Data($0.utf8)) }
         untis = Kern.gemerkt("untisStand")
         postStand = Kern.gemerkt("postStand")
         abwesend = Kern.gemerkt("abwesendStand")
@@ -450,12 +458,13 @@ final class Kern {
     private func nextcloudNachruesten() async {
         guard nextcloudPasswort.isEmpty, !schulOrdnerPasswort.isEmpty else { return }
         let d = UserDefaults.standard
-        guard Date().timeIntervalSince1970 - d.double(forKey: "vorgabenVersucht") > 12 * 3600 else { return }
-        d.set(Date().timeIntervalSince1970, forKey: "vorgabenVersucht")
+        guard Date().timeIntervalSince1970 - d.double(forKey: "vorgabenVersucht2") > 12 * 3600 else { return }
+        d.set(Date().timeIntervalSince1970, forKey: "vorgabenVersucht2")
         guard let v = try? await SchulVorgaben.laden(code: schulOrdnerPasswort), !v.nextcloudPasswort.isEmpty else { return }
         var e = einstellungen
-        if e.nextcloudServer.isEmpty { e.nextcloudServer = v.nextcloudServer }
-        if e.nextcloudBenutzer.isEmpty { e.nextcloudBenutzer = v.nextcloudBenutzer }
+        // ohne Passwort ist der Schul-Zugang ohnehin tot – von Hand Eingetragenes (z. B. die eigene E-Mail) ersetzen
+        if !v.nextcloudServer.isEmpty { e.nextcloudServer = Nextcloud.cloudServer(v.nextcloudServer, iserv: e.iservServer) }
+        if !v.nextcloudBenutzer.isEmpty { e.nextcloudBenutzer = v.nextcloudBenutzer }
         einstellungen = e
         nextcloudPasswort = v.nextcloudPasswort
     }
@@ -867,4 +876,13 @@ func versuch<T: Sendable>(_ f: @Sendable () async throws -> T) async -> Result<T
 enum Bereich: String, Identifiable, Hashable {
     case mensa, vertretung, termine, wetter, post, abwesend, stoerungen, aufgaben, stundenplan, personal, untis, fussball, chat, wolke
     var id: String { rawValue }
-}
+}    /// Fehlersuche Meldezeit: Aufbau der Abwesenheiten-Liste ohne Namen/Texte (für die Zwischenablage)
+    func abwesendAufbau() async -> String {
+        let s = iservSitzung()
+        var teile: [String] = []
+        if let q = einstellungen.abwesendQuelle, let seite = try? await s.lade(q) { teile.append("== \(seite.url) (\(seite.status), \(seite.typ))\n" + HTML.aufbau(seite.body)) }
+        if let seite = try? await s.hole(s.basis + "/iserv/absence") { teile.append("== \(seite.url) (\(seite.status))\n" + HTML.aufbau(seite.body)) }
+        return teile.isEmpty ? "IServ nicht erreichbar" : teile.joined(separator: "\n\n")
+    }
+
+

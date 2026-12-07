@@ -21,5 +21,13 @@ final class MeldezeitDetailTests: XCTestCase {
         XCTAssertTrue(Abwesenheiten.gleicherName("Muster-Beispiel, Lisa", "Lisa Muster-Beispiel"))
         XCTAssertFalse(Abwesenheiten.gleicherName("Lisa Muster", "Lisa Muster-Beispiel"))
         XCTAssertEqual(Abwesenheiten.detailIDs(#"{"data":[{"DT_RowId":"row_812","id":812}]}"#), ["812", "812"])
+        XCTAssertEqual(Abwesenheiten.detailIDs(#"<tr data-id="77"><td><input class="x" type="checkbox" name="ids[]" value="78"></td></tr>"#), ["77", "78"])
+    }
+
+    func testAufbauOhneNamen() {
+        let a = HTML.aufbau(#"<tr data-id="5"><td title="Muster, Max">Max Muster</td><td><a href="/iserv/absence/show/5">Ansehen</a></td></tr>"#)
+        XCTAssertFalse(a.contains("Muster"))
+        XCTAssertTrue(a.contains(#"href="/iserv/absence/show/5""#))
+        XCTAssertTrue(a.contains(#"data-id="5""#))
     }
 }

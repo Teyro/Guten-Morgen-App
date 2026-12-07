@@ -377,7 +377,11 @@ public extension Abwesenheiten {
 
     /// Kennungen von Einträgen in einer Datenantwort (DataTables: DT_RowId, id, uuid)
     static func detailIDs(_ body: String) -> [String] {
-        HTML.alle(#""(?:DT_RowId|id|uuid)"\s*:\s*"?(?:row_)?([0-9a-f]{8}-[0-9a-f-]{27}|\d{1,9})"?"#, body)
+        let id = #"(?:row_)?([0-9a-f]{8}-[0-9a-f-]{27}|\d{1,9})"#
+        // JSON (DataTables) oder HTML-Zeilen: data-id/data-row-id, Auswahlkästchen <input type="checkbox" … value="…">
+        return HTML.alle(#""(?:DT_RowId|id|uuid)"\s*:\s*"?"# + id + #""?"#, body)
+            + HTML.alle(#"data-(?:id|row-id|uuid|entity-id)=["']"# + id + #"["']"#, body)
+            + HTML.alle(#"<input[^>]*type=["']checkbox["'][^>]*value=["']"# + id + #"["']"#, body)
     }
 
     /// „Warnholtz-Kettel, Lisa“ = „Lisa Warnholtz-Kettel“

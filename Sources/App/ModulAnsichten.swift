@@ -44,6 +44,9 @@ struct AbwesendAnsicht: View {
                         .font(.footnote).foregroundStyle(.secondary)
                     if !kern.abwesendMeldeInfo.isEmpty { Text(kern.abwesendMeldeInfo).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
                     if let sp = kern.abwesend?.spalten, !sp.isEmpty { Text("Spalten: " + sp.joined(separator: " · ")).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
+                    Button("Seitenaufbau kopieren (ohne Namen)") {
+                        Task { UIPasteboard.general.string = await kern.abwesendAufbau(); kern.meldung = "Kopiert – zur Fehlersuche an Claude schicken" }
+                    }.font(.footnote)
                 } header: { Text("Meldezeit") }
             }
         }
