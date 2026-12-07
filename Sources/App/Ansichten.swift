@@ -55,21 +55,32 @@ struct HauptAnsicht: View {
                 // Menü (drei Striche): alle Bereiche als eigene Seiten
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Button { pfad = [.stundenplan] } label: { Label("Stundenplan", systemImage: "calendar.day.timeline.left") }
-                        Button { pfad = [.untis] } label: { Label("Stundenpläne suchen", systemImage: "magnifyingglass") }
-                        Button { pfad = [.vertretung] } label: { Label("Vertretung", systemImage: "arrow.triangle.swap") }
-                        Button { pfad = [.mensa] } label: { Label("Speiseplan", systemImage: "fork.knife") }
-                        Button { pfad = [.fussball] } label: { Label("Fußballplatz", systemImage: "soccerball") }
-                        if !Marke.schule { Button { pfad = [.post] } label: { Label("Post & Pakete", systemImage: "shippingbox.fill") } }
-                        Divider()
-                        Button { pfad = [.chat] } label: { Label("Chat", systemImage: "bubble.left.and.bubble.right.fill") }
-                        Button { pfad = [.stoerungen] } label: { Label("Störungen", systemImage: "wrench.and.screwdriver.fill") }
-                        Button { pfad = [.aufgaben] } label: { Label("Aufgaben", systemImage: "checklist") }
-                        Button { pfad = [.abwesend] } label: { Label("Abwesenheiten", systemImage: "person.crop.circle.badge.xmark") }
-                        Divider()
-                        if !Marke.schule { Button { pfad = [.personal] } label: { Label("Personaldaten", systemImage: "person.text.rectangle") } }
-                        Divider()
-                        Button { kern.einstellungenOffen = true } label: { Label("Einstellungen", systemImage: "gearshape") }
+                        // nach Zweck geordnet: was heute ansteht · mit dem Kollegium · Dateien und Pläne · Persönliches
+                        Section("Heute") {
+                            Button { pfad = [.stundenplan] } label: { Label("Stundenplan", systemImage: "calendar.day.timeline.left") }
+                            Button { pfad = [.vertretung] } label: { Label("Vertretung", systemImage: "arrow.triangle.swap") }
+                            Button { pfad = [.mensa] } label: { Label("Speiseplan", systemImage: "fork.knife") }
+                            Button { pfad = [.fussball] } label: { Label("Fußballplatz", systemImage: "soccerball") }
+                        }
+                        Section("Kollegium") {
+                            Button { pfad = [.chat] } label: { Label("Chat", systemImage: "bubble.left.and.bubble.right.fill") }
+                            Button { pfad = [.abwesend] } label: { Label("Abwesenheiten", systemImage: "person.crop.circle.badge.xmark") }
+                            Button { pfad = [.stoerungen] } label: { Label("Störungen", systemImage: "wrench.and.screwdriver.fill") }
+                            Button { pfad = [.aufgaben] } label: { Label("Aufgaben", systemImage: "checklist") }
+                        }
+                        Section("Dateien & Pläne") {
+                            Button { pfad = [.wolke] } label: { Label("Wolke", systemImage: "cloud.fill") }
+                            Button { pfad = [.untis] } label: { Label("Stundenpläne suchen", systemImage: "magnifyingglass") }
+                        }
+                        if !Marke.schule {
+                            Section("Persönlich") {
+                                Button { pfad = [.post] } label: { Label("Post & Pakete", systemImage: "shippingbox.fill") }
+                                Button { pfad = [.personal] } label: { Label("Personaldaten", systemImage: "person.text.rectangle") }
+                            }
+                        }
+                        Section {
+                            Button { kern.einstellungenOffen = true } label: { Label("Einstellungen", systemImage: "gearshape") }
+                        }
                     } label: { Label("Menü", systemImage: "line.3.horizontal") }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -88,6 +99,7 @@ struct HauptAnsicht: View {
                 case .personal: PersonaldatenAnsicht()
                 case .fussball: FussballAnsicht(kern: kern)
                 case .chat: ChatListe(kern: kern)
+                case .wolke: WolkeAnsicht(kern: kern)
                 default: VertretungAnsicht(kern: kern)
                 }
             }
@@ -118,10 +130,21 @@ struct HauptAnsicht: View {
         // Sprung aus dem Widget: Speiseplan oder Vertretung gleich öffnen
         .onChange(of: kern.bereich) { _, b in
             guard let b else { return }
-            if [.mensa, .vertretung, .abwesend, .stoerungen, .aufgaben, .stundenplan, .post, .personal].contains(b) { pfad = [b] } else { pfad = [] }
+            // Termine und Wetter stehen auf der Startseite, alles andere hat eine eigene Seite
+            pfad = [.termine, .wetter].contains(b) ? [] : [b]
             kern.bereich = nil
         }
-        .onChange(of: phase) { _, neu in if neu == .active { Task { await kern.aktualisieren() }; if kern.einstellungen.gehaltAuto { GehaltDienst.shared.pruefen() } } }
+        .onChange(of: phase) { _, neu in
+            guard neu == .active else { return }
+            Task { await kern.aktualisieren() }
+            if kern.einstellungen.gehaltAuto { GehaltDienst.shared.pruefen() }
+            // Wolke: in der Dateien-App Geändertes hochladen
+            if kern.nextcloudBereit && !kern.vorschau {
+                let e = kern.einstellungen
+                let n = Nextcloud(server: e.nextcloudServer, benutzer: e.nextcloudBenutzer, passwort: kern.nextcloudPasswort)
+                Task { if let m = await WolkeAbgleich.abgleichen(n) { kern.meldung = m } }
+            }
+        }
     }
 
     /// Sichtbare Kacheln in Reihenfolge: eigene aus den Einstellungen, sonst automatisch (in der Schule Schule zuerst)

@@ -116,6 +116,8 @@ final class Kern {
     var mensa: MensaTag? { mensaPlan?.tag(Zeit.iso(essenTag)) }
     var obstHeute: Bool { obstTage.contains(Zeit.iso(schulTag)) }
     var meldung = ""
+    /// Fehlersuche Meldezeit: wie viele Detailseiten gefunden/gelesen wurden
+    var abwesendMeldeInfo = ""
     var weckerText = ""
     var einstellungenOffen = false
     /// Einrichtungs-Assistent – beim ersten Start nach 2.10 einmal für alle
@@ -668,7 +670,8 @@ final class Kern {
                         var (st, q) = try await Abwesenheiten.laden(s, quelle: e.abwesendQuelle)
                         // Meldezeit („Erstellt am“) steht nur auf den Detailseiten – einmal gelesen, wird sie gemerkt
                         let gemerkt = (d.data(forKey: "abwesendDetails")).flatMap { try? JSONDecoder().decode([String: Abwesenheiten.Detail].self, from: $0) } ?? [:]
-                        let (mit, neu) = await Abwesenheiten.meldezeitenErgaenzen(s, quelle: q, liste: st.eintraege, bekannt: gemerkt)
+                        let (mit, neu, info) = await Abwesenheiten.meldezeitenErgaenzen(s, quelle: q, liste: st.eintraege, bekannt: gemerkt)
+                        if !info.isEmpty { abwesendMeldeInfo = info }
                         st.eintraege = mit
                         let grenze = Zeit.iso(Zeit.kalender.date(byAdding: .day, value: -40, to: Date()) ?? Date())
                         d.set(try? JSONEncoder().encode(neu.filter { $0.value.von >= grenze }), forKey: "abwesendDetails")
@@ -862,6 +865,6 @@ func versuch<T: Sendable>(_ f: @Sendable () async throws -> T) async -> Result<T
 
 /// Bereiche, die das Widget direkt öffnet
 enum Bereich: String, Identifiable, Hashable {
-    case mensa, vertretung, termine, wetter, post, abwesend, stoerungen, aufgaben, stundenplan, personal, untis, fussball, chat
+    case mensa, vertretung, termine, wetter, post, abwesend, stoerungen, aufgaben, stundenplan, personal, untis, fussball, chat, wolke
     var id: String { rawValue }
 }

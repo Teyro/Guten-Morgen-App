@@ -40,8 +40,9 @@ struct AbwesendAnsicht: View {
             // Meldezeit: liefert IServ sie nicht mit, steht hier, welche Spalten es gibt (für die Fehlersuche)
             if !liste.isEmpty && liste.allSatisfy({ $0.gemeldet == nil }) {
                 Section {
-                    Text("IServ liefert in diesem Export keine Uhrzeit der Meldung – deshalb fehlt „gemeldet um …“ und die Markierung ab 6:30 Uhr.")
+                    Text("Die Uhrzeit der Meldung („Erstellt am“) steht nur auf den Detailseiten in IServ – die konnten noch nicht gelesen werden. Bis dahin fehlt „gemeldet um …“ und die Markierung ab 6:30 Uhr.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if !kern.abwesendMeldeInfo.isEmpty { Text(kern.abwesendMeldeInfo).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
                     if let sp = kern.abwesend?.spalten, !sp.isEmpty { Text("Spalten: " + sp.joined(separator: " · ")).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
                 } header: { Text("Meldezeit") }
             }

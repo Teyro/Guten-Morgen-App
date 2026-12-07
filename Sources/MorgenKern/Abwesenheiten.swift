@@ -331,23 +331,58 @@ public extension Abwesenheiten {
 
     /// Fehlende Meldezeiten aus den Detailseiten ergänzen. [bekannt] = schon gelesene Seiten (URL → Detail), wird ergänzt zurückgegeben.
     /// Höchstens [max] neue Seiten je Lauf – der Rest kommt beim nächsten Mal.
-    static func meldezeitenErgaenzen(_ s: IServ, quelle: IServQuelle, liste: [Abwesenheit], bekannt: [String: Detail], max: Int = 40) async -> ([Abwesenheit], [String: Detail]) {
-        guard liste.contains(where: { $0.gemeldet == nil }) else { return (liste, bekannt) }
-        var links: [String] = []
-        if let seite = try? await s.lade(quelle) { links += detailLinks(seite.body, von: seite.url) }
+    static func meldezeitenErgaenzen(_ s: IServ, quelle: IServQuelle, liste: [Abwesenheit], bekannt: [String: Detail], max: Int = 40) async -> ([Abwesenheit], [String: Detail], String) {
+        func zuordnen(_ b: [String: Detail]) -> [Abwesenheit] {
+            liste.map { a -> Abwesenheit in
+                guard a.gemeldet == nil, let d = b.values.first(where: { $0.von == a.von && gleicherName($0.name, a.name) && $0.gemeldet != nil }) else { return a }
+                var x = a; x.gemeldet = d.gemeldet; return x
+            }
+        }
+        // schon gelesene Detailseiten zuerst – oft fehlt dann gar nichts mehr
+        let vorher = zuordnen(bekannt)
+        guard vorher.contains(where: { $0.gemeldet == nil }) else { return (vorher, bekannt, "") }
+        var links: [String] = [], ids: [String] = [], daten: [String] = []
+        func sammeln(_ seite: IServ.Seite) {
+            links += detailLinks(seite.body, von: seite.url)
+            ids += detailIDs(seite.body)
+            daten += IServ.datenKandidaten(seite.body, von: seite.url)
+        }
+        if let seite = try? await s.lade(quelle) { sammeln(seite) }
         // die Modulseite (Liste mit Links), wenn die Quelle eine Daten- oder CSV-Adresse ist
         for u in [quelle.referer, s.basis + "/iserv/absence"] where !u.isEmpty && links.isEmpty {
-            if let seite = try? await s.hole(u) { links += detailLinks(seite.body, von: seite.url) }
+            if let seite = try? await s.hole(u) { sammeln(seite) }
         }
-        var b = bekannt, neu = 0
+        // Liste kommt per DataTables nach: Datenadressen der Modulseite nach Links bzw. Kennungen durchsuchen
+        for u in daten.prefix(6) where links.isEmpty && u != quelle.url && u.range(of: "export|csv", options: .caseInsensitive) == nil {
+            if let seite = try? await s.hole(u, kopf: ["Accept": "application/json, text/html;q=0.8", "X-Requested-With": "XMLHttpRequest"]) { sammeln(seite) }
+        }
+        // nur Kennungen: die übliche Detailadresse ausprobieren
+        let geraten = links.isEmpty
+        if geraten {
+            var gesehen = Set<String>()
+            links = ids.filter { gesehen.insert($0).inserted }.flatMap { [s.basis + "/iserv/absence/\($0)", s.basis + "/iserv/absence/show/\($0)"] }
+        }
+        var b = bekannt, neu = 0, gelesen = 0
+        var verworfen: [String: Bool] = [:]   // Muster „…/show/“ vs. ohne: das, was nicht klappt, nicht weiter probieren
         for l in links where b[l] == nil && neu < max {
+            let art = l.contains("/show/")
+            if verworfen[art] == true { continue }
             neu += 1
-            if let seite = try? await s.hole(l), seite.status < 400, let d = ausDetail(seite.body) { b[l] = d }
+            if let seite = try? await s.hole(l), seite.status < 400, let d = ausDetail(seite.body) { b[l] = d; gelesen += 1 }
+            else if geraten && gelesen == 0 && neu >= 2 { verworfen[art] = true }
         }
-        let ergebnis = liste.map { a -> Abwesenheit in
-            guard a.gemeldet == nil, let d = b.values.first(where: { $0.von == a.von && $0.name.caseInsensitiveCompare(a.name) == .orderedSame && $0.gemeldet != nil }) else { return a }
-            var x = a; x.gemeldet = d.gemeldet; return x
-        }
-        return (ergebnis, b)
+        let info = "Detailseiten: \(links.count) gefunden, \(gelesen) neu gelesen, \(b.count) gemerkt"
+        return (zuordnen(b), b, info)
+    }
+
+    /// Kennungen von Einträgen in einer Datenantwort (DataTables: DT_RowId, id, uuid)
+    static func detailIDs(_ body: String) -> [String] {
+        HTML.alle(#""(?:DT_RowId|id|uuid)"\s*:\s*"?(?:row_)?([0-9a-f]{8}-[0-9a-f-]{27}|\d{1,9})"?"#, body)
+    }
+
+    /// „Warnholtz-Kettel, Lisa“ = „Lisa Warnholtz-Kettel“
+    static func gleicherName(_ a: String, _ b: String) -> Bool {
+        func w(_ s: String) -> Set<String> { Set(s.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "-" }).map(String.init)) }
+        return !w(a).isEmpty && w(a) == w(b)
     }
 }
