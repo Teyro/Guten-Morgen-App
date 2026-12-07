@@ -620,6 +620,15 @@ final class Kern {
     var iservZugang: IServZugang { IServZugang(server: einstellungen.iservServer, benutzer: einstellungen.iservBenutzer, passwort: iservPasswort, totp: totpGeheim) }
 
     /// Eine IServ-Sitzung; der Zwei-Faktor-Code wird – falls nötig und kein Schlüssel hinterlegt – hier abgefragt
+    /// Fehlersuche Meldezeit: Aufbau der Abwesenheiten-Liste ohne Namen/Texte (für die Zwischenablage)
+    func abwesendAufbau() async -> String {
+        let s = iservSitzung()
+        var teile: [String] = []
+        if let q = einstellungen.abwesendQuelle, let seite = try? await s.lade(q) { teile.append("== \(seite.url) (\(seite.status), \(seite.typ))\n" + HTML.aufbau(seite.body)) }
+        if let seite = try? await s.hole(s.basis + "/iserv/absence") { teile.append("== \(seite.url) (\(seite.status))\n" + HTML.aufbau(seite.body)) }
+        return teile.isEmpty ? "IServ nicht erreichbar" : teile.joined(separator: "\n\n")
+    }
+
     private func iservSitzung() -> IServ {
         IServ(iservZugang, erlaubteHosts: Set(einstellungen.iservHosts)) { [weak self] hinweis in
             await withCheckedContinuation { (k: CheckedContinuation<String?, Never>) in
@@ -876,13 +885,4 @@ func versuch<T: Sendable>(_ f: @Sendable () async throws -> T) async -> Result<T
 enum Bereich: String, Identifiable, Hashable {
     case mensa, vertretung, termine, wetter, post, abwesend, stoerungen, aufgaben, stundenplan, personal, untis, fussball, chat, wolke
     var id: String { rawValue }
-}    /// Fehlersuche Meldezeit: Aufbau der Abwesenheiten-Liste ohne Namen/Texte (für die Zwischenablage)
-    func abwesendAufbau() async -> String {
-        let s = iservSitzung()
-        var teile: [String] = []
-        if let q = einstellungen.abwesendQuelle, let seite = try? await s.lade(q) { teile.append("== \(seite.url) (\(seite.status), \(seite.typ))\n" + HTML.aufbau(seite.body)) }
-        if let seite = try? await s.hole(s.basis + "/iserv/absence") { teile.append("== \(seite.url) (\(seite.status))\n" + HTML.aufbau(seite.body)) }
-        return teile.isEmpty ? "IServ nicht erreichbar" : teile.joined(separator: "\n\n")
-    }
-
-
+}
