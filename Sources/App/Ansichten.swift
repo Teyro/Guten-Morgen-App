@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 import SafariServices
 import UniformTypeIdentifiers
 import MorgenKern
@@ -550,6 +551,9 @@ struct EinstellungenAnsicht: View {
     @State private var haeuserText = ""
     @State private var scannen = false
     @State private var dashboardCode = ""
+    #if !SCHULE
+    @AppStorage(Mucki.schluesselSekunden, store: MorgenAblage.defaults) private var muckiSekunden: Double = Mucki.vorgabe.timeIntervalSince1970
+    #endif
     @State private var neuePerson = ""
     @Environment(\.openURL) private var oeffneURL
     private let tage = [(2, "Montag"), (3, "Dienstag"), (4, "Mittwoch"), (5, "Donnerstag"), (6, "Freitag"), (7, "Samstag"), (1, "Sonntag")]
@@ -651,6 +655,17 @@ struct EinstellungenAnsicht: View {
                     Button("Automatische Reihenfolge") { k.einstellungen.kachelReihenfolge = [] }
                 }
             } header: { HStack { Text("Startseite"); Spacer(); EditButton() } } footer: { Text("Schalter: Kachel zeigen oder ausblenden. „Bearbeiten“, dann ziehen zum Verschieben. „Automatisch“: in der Schule steht die Schule oben, zu Hause und am Wochenende Termine und Post. Kacheln ohne Inhalt (z. B. keine Schultermine) erscheinen von selbst nicht.") }
+
+            #if !SCHULE
+            Section {
+                DatePicker("Seit", selection: Binding(get: { Date(timeIntervalSince1970: muckiSekunden) }, set: { muckiSekunden = $0.timeIntervalSince1970; WidgetCenter.shared.reloadTimelines(ofKind: Mucki.kind) }), displayedComponents: [.date, .hourAndMinute])
+                    .environment(\.timeZone, Mucki.kalender.timeZone)
+                MuckiAnsicht(seit: Date(timeIntervalSince1970: muckiSekunden), jetzt: Date(), familieVorgabe: .systemMedium)
+                    .padding(16).frame(height: 158)
+                    .background(MuckiGrund()).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+            } header: { Text("Mucki + Mucki") } footer: { Text("Widget für Home- und Sperrbildschirm: lange auf den Bildschirm drücken → Bearbeiten → Widget hinzufügen → GutenMorgen → „Mucki + Mucki“.") }
+            #endif
 
             Section {
                 Button("Widget verbinden") { Task { await kern.widgetUebergeben(erzwingen: true) } }

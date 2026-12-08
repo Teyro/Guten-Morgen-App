@@ -12,6 +12,9 @@ struct MorgenWidgets: WidgetBundle {
     var body: some Widget {
         MorgenWidget()
         SchultagWidget()
+        #if !SCHULE
+        MuckiWidget()
+        #endif
         #if os(iOS)
         UebergabeWidget()
         SchulTagLiveWidget()

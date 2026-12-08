@@ -10,12 +10,27 @@ struct WidgetGalerie: View {
                 HStack(spacing: 18) { feld(.systemSmall, 158, 158); feld(.systemSmall, 158, 158, farbton: "ozean") }
                 feld(.systemMedium, 338, 158)
                 feld(.systemLarge, 338, 354)
+                #if !SCHULE
+                HStack(spacing: 18) { mucki(.systemSmall, 158, 158); mucki(.accessoryRectangular, 158, 72, sperr: true) }
+                mucki(.systemMedium, 338, 158)
+                #endif
             }
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
         }
         .background(LinearGradient(colors: [Color(red: 0.55, green: 0.7, blue: 0.95), Color(red: 0.95, green: 0.7, blue: 0.75)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
+
+    #if !SCHULE
+    private func mucki(_ f: WidgetFamily, _ b: CGFloat, _ h: CGFloat, sperr: Bool = false) -> some View {
+        MuckiAnsicht(seit: Mucki.seit, jetzt: Date(), familieVorgabe: f)
+            .foregroundStyle(.white)
+            .padding(sperr ? 8 : 16)
+            .frame(width: b, height: h)
+            .background { if sperr { Color.black.opacity(0.35) } else { MuckiGrund() } }
+            .clipShape(RoundedRectangle(cornerRadius: sperr ? 14 : 24, style: .continuous))
+    }
+    #endif
 
     private func feld(_ f: WidgetFamily, _ b: CGFloat, _ h: CGFloat, farbton: String? = nil) -> some View {
         var e = MorgenEintrag.beispiel
