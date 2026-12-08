@@ -71,6 +71,9 @@ struct HauptAnsicht: View {
                         Section("Dateien & Pläne") {
                             Button { pfad = [.wolke] } label: { Label("Wolke", systemImage: "cloud.fill") }
                             Button { pfad = [.untis] } label: { Label("Stundenpläne suchen", systemImage: "magnifyingglass") }
+                            if kern.einstellungen.dashboard {
+                                Button { Dashboard.oeffnen() } label: { Label("DammDashboard", systemImage: "chart.bar.xaxis") }
+                            }
                         }
                         if !Marke.schule {
                             Section("Persönlich") {
@@ -546,6 +549,7 @@ struct EinstellungenAnsicht: View {
     @Environment(\.dismiss) private var schliessen
     @State private var haeuserText = ""
     @State private var scannen = false
+    @State private var dashboardCode = ""
     @State private var neuePerson = ""
     @Environment(\.openURL) private var oeffneURL
     private let tage = [(2, "Montag"), (3, "Dienstag"), (4, "Mittwoch"), (5, "Donnerstag"), (6, "Freitag"), (7, "Samstag"), (1, "Sonntag")]
@@ -804,6 +808,18 @@ struct EinstellungenAnsicht: View {
                     TextField("Kalender-Link (…/calendar.ics)", text: $k.einstellungen.obstKalender).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 }
             } header: { Text("Schulobst") } footer: { Text("Öffentlicher IServ-Kalender mit den Liefertagen (Kalender → Teilen → öffentlicher Link).") }
+
+            Section {
+                if kern.einstellungen.dashboard {
+                    Toggle("Dashboard in der App", isOn: $k.einstellungen.dashboard)
+                    Button { Dashboard.oeffnen() } label: { Label("Dashboard öffnen", systemImage: "chart.bar.xaxis") }
+                } else {
+                    SecureField("Schulcode", text: $dashboardCode).keyboardType(.numberPad)
+                    Button("Freischalten") {
+                        if Dashboard.codeStimmt(dashboardCode) { k.einstellungen.dashboard = true; dashboardCode = "" } else { kern.meldung = "Falscher Schulcode" }
+                    }.disabled(dashboardCode.isEmpty)
+                }
+            } header: { Text("DammDashboard") } footer: { Text("Statistik und App-Sperren der Boards. Steht dann im Menü unter „Dateien & Pläne“. Angemeldet wird im Dashboard selbst – mit Benutzer und Passwort oder Passkey.") }
 
             Section {
                 Text("1. iPhone-Einstellungen → Fokus → „+“ → Eigener Fokus „Schule“.\n2. Dort „Zeitplan hinzufügen“ → Ort → Schule: dann schaltet iOS den Fokus an, sobald du dort bist.\n3. Unten bei „Fokus-Filter“ → Guten Morgen → „Schul-Infos zuerst“ einschalten.").font(.footnote)
@@ -1096,6 +1112,15 @@ struct StundenZeile: View {
     }
 }
 
+
+/// DammDashboard (Statistik der Boards) – optional, erst nach Eingabe des Schulcodes
+enum Dashboard {
+    static let adresse = URL(string: "https://dashboard.sonnenfleckenentferner.de")!
+    // shortcut: Code steht im öffentlichen Quelltext – nur ein Sichtschutz, die Anmeldung im Dashboard schützt die Daten
+    static func codeStimmt(_ code: String) -> Bool { code.trimmingCharacters(in: .whitespaces) == "5568" }
+    /// Safari in der App statt WKWebView: dort funktionieren Passkeys
+    @MainActor static func oeffnen() { SafariSeite.zeigen(adresse) }
+}
 
 /// Safari in der App (Anmeldung wie in Safari) – die App bleibt im Vordergrund. Direkt über UIKit auf dem obersten
 /// Bildschirm gezeigt: als SwiftUI-Blatt im Einstellungs-Blatt blieb die Seite weiß.
