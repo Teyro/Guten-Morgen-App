@@ -132,6 +132,7 @@ public enum Abwesenheiten {
         guard sName != nil || sNach != nil, let sVon = vonSpalte(kopf, "von|beginn|start|zeitraum|abwesenheitszeit|datum") else { return nil }
         let sKlasse = sp("klasse|lerngruppe"), sBis = sp("bis|ende"), sArt = sp("art|grund|typ|status|kategorie|entschuldig"), sStd = sp("stunde")
         let sGem = meldeIndex(zeilen[0], zeilen, ausser: sVon)
+        let sAkt = sGem == nil ? sp("aktualisiert|geändert|geaendert") : nil
         func f(_ z: [String], _ i: Int?) -> String { i.map { $0 < z.count ? z[$0] : "" } ?? "" }
         return zeilen.dropFirst().compactMap { z -> Abwesenheit? in
             let daten = HTML.alle(#"(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?|\d{4}-\d{2}-\d{2})"#, f(z, sVon))
@@ -139,8 +140,16 @@ public enum Abwesenheiten {
             guard let von = daten.first.flatMap({ datum($0) }), !name.isEmpty else { return nil }
             let bis = (sBis != nil ? datum(f(z, sBis)) : nil) ?? (daten.count > 1 ? datum(daten[1]) : nil) ?? von
             return Abwesenheit(name: name, klasse: f(z, sKlasse), von: von, bis: bis, art: art(f(z, sArt)), stunden: sStd != nil ? f(z, sStd) : uhrzeit(f(z, sVon)),
-                               gemeldet: sGem != nil ? zeitpunkt(f(z, sGem)) : nil)
+                               gemeldet: sGem != nil ? zeitpunkt(f(z, sGem)) : sAkt != nil ? ausAktualisiert(f(z, sAkt), art: art(f(z, sArt)), von: von) : nil)
         }
+    }
+
+    /// IServ Hamburg exportiert nur „Aktualisiert am“ – das ist die Meldezeit, solange niemand den Eintrag nachbearbeitet hat
+    /// (das Büro setzt später „entschuldigt“ und überschreibt die Zeit). Verlässlich also: noch unentschuldigt,
+    /// oder vor 8 Uhr am ersten Fehltag bzw. früher (Vorabend). Sonst lieber nichts – die Detailseite kann es noch liefern.
+    static func ausAktualisiert(_ wert: String, art: String, von: String) -> String? {
+        guard let z = zeitpunkt(wert) else { return nil }
+        return art == "unentschuldigt" || z <= von + "T08:00" ? z : nil
     }
 
     /// Spalte mit dem Zeitpunkt der Meldung (IServ: „Erstellt“, „Gemeldet am“, „Erfasst“ …)
