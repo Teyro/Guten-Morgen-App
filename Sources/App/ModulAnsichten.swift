@@ -93,7 +93,7 @@ struct AbwesendAnsicht: View {
                     // Regel der Schule: Krankmeldung bis 6:30 Uhr – später rot
                     if let g = Abwesenheiten.gemeldetText(a) {
                         let spaet = Abwesenheiten.zuSpaet(a)
-                        Label(spaet ? g + " – nach 6:30" : g, systemImage: spaet ? "exclamationmark.circle.fill" : "clock")
+                        Label(g, systemImage: spaet ? "exclamationmark.circle.fill" : "clock")
                             .font(.caption.weight(spaet ? .semibold : .regular)).foregroundStyle(spaet ? Color.red : Color.secondary)
                     }
                 }
