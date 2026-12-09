@@ -118,7 +118,8 @@ enum HintergrundLauf {
         var ziele = Stundenplan.wechsel(bloecke).filter { $0 > jetzt }
         if let w = wecker?.addingTimeInterval(-70 * 60), w > jetzt { ziele.append(w) }
         let k = Zeit.kalender
-        for (h, m) in [(6, 45), (13, 35)] {
+        // morgens öfter (Flurfunk: Krankmeldungen), mittags einmal – iOS startet ungefähr dann
+        for (h, m) in [(5, 45), (6, 15), (6, 45), (7, 15), (13, 35)] {
             if let heute = k.date(bySettingHour: h, minute: m, second: 0, of: jetzt) { ziele.append(heute > jetzt ? heute : heute.addingTimeInterval(86400)) }
         }
         guard let ziel = ziele.min() else { return }

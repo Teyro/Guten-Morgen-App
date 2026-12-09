@@ -1132,7 +1132,8 @@ struct StundenZeile: View {
 enum Dashboard {
     static let adresse = URL(string: "https://dashboard.sonnenfleckenentferner.de")!
     // shortcut: Code steht im öffentlichen Quelltext – nur ein Sichtschutz, die Anmeldung im Dashboard schützt die Daten
-    static func codeStimmt(_ code: String) -> Bool { code.trimmingCharacters(in: .whitespaces) == "5568" }
+    /// 5586 = Schulnummer; 5568 so ursprünglich diktiert – beide gelten
+    static func codeStimmt(_ code: String) -> Bool { ["5568", "5586"].contains(code.filter(\.isNumber)) }
     /// Safari in der App statt WKWebView: dort funktionieren Passkeys
     @MainActor static func oeffnen() { SafariSeite.zeigen(adresse) }
 }

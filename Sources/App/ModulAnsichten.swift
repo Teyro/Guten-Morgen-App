@@ -434,7 +434,15 @@ struct StoerungDetail: View {
 
     private func senden(_ f: StoerungVerlauf.Formular) async {
         sendet = true; defer { sendet = false }
-        do { try await kern.stoerungAntworten(f, text: antwort); antwort = ""; await laden() } catch { fehler = error.localizedDescription }
+        let text = antwort
+        do {
+            try await kern.stoerungAntworten(f, text: text)
+            await laden()
+            // IServ antwortet auch dann mit „OK“, wenn es die Antwort verwirft – darum nachsehen, ob sie im Verlauf steht
+            if verlauf.map({ StoerungVerlauf.enthaelt($0, text) }) == false {
+                fehler = "IServ hat die Antwort nicht übernommen – bitte über „In IServ öffnen“ antworten. (Formular: \(URL(string: f.aktion)?.path ?? f.aktion), Feld: \(f.textFeld))"
+            } else { antwort = "" }
+        } catch { fehler = error.localizedDescription }
     }
 }
 

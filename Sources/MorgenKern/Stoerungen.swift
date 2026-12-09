@@ -148,6 +148,12 @@ public struct StoerungVerlauf: Sendable {
     }
     public var eintraege: [Eintrag]
     public var formular: Formular?
+    /// Steht [text] (ohne Leerzeichen-Unterschiede, die ersten 60 Zeichen) im Verlauf?
+    public static func enthaelt(_ v: StoerungVerlauf, _ text: String) -> Bool {
+        func n(_ s: String) -> String { s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        let t = String(n(text).prefix(60))
+        return t.isEmpty || v.eintraege.contains { n($0.text).contains(t) }
+    }
     /// Profilbilder aus der Seite: Name → Adresse (lädt mit der IServ-Sitzung)
     public var avatare: [String: String] = [:]
     /// Profilbild zu einem Namen (Groß-/Kleinschreibung und „Admin“ egal)
@@ -176,6 +182,10 @@ extension Stoerungen {
         let felder = f.felder.filter { $0.0 != f.textFeld } + [(f.textFeld, text)]
         let antwort = try await s.anfrage(f.aktion, methode: "POST", kopf: ["Referer": f.aktion], felder: felder)
         guard (200..<400).contains(antwort.status), !IServ.istLoginSeite(antwort) else { throw IServFehler.allgemein("Antwort nicht gesendet (HTTP \(antwort.status)).") }
+        // Formular mit Fehler zurück (z. B. abgelaufenes Token): Meldung von IServ zeigen
+        if let f = HTML.erster(#"class=["'][^"']*\b(?:invalid-feedback|form-error-message|alert-danger)\b[^"']*["'][^>]*>([\s\S]{1,400}?)</"#, antwort.body).map(HTML.text), !f.isEmpty {
+            throw IServFehler.allgemein("IServ: \(f)")
+        }
     }
 
     public static func verlaufAus(_ html: String, von: String) -> StoerungVerlauf {

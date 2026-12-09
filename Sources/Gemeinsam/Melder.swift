@@ -77,6 +77,11 @@ enum Melder {
         }
         g.set(personen, forKey: "chatPersonen")
         guard !erstes, !neu.isEmpty else { return } // beim ersten Mal nur merken
+        // Flurfunk immer sofort (Krankmeldungen kommen früh morgens und abends – gerade dann, wenn sonst gesammelt wird)
+        let flurfunk = neu.filter { ChatMelden.istFlurfunk($0.raum, flurfunkRaum: e.flurfunkRaum) }
+        for n in flurfunk { melde(id: "chat-\(n.id)", titel: n.raum, untertitel: ChatMelden.vorname(n.absender), text: n.text, link: Marke.link("chat")) }
+        neu.removeAll { ChatMelden.istFlurfunk($0.raum, flurfunkRaum: e.flurfunkRaum) }
+        guard !neu.isEmpty else { return }
         if ChatMelden.art(frei: frei, hier: hier, zuhause: e.zuhauseOrt) == .sofort {
             // Gruppenchat: Vorname als Untertitel (fett), darunter die Nachricht
             for n in neu { melde(id: "chat-\(n.id)", titel: n.raum, untertitel: n.raum == n.absender ? "" : ChatMelden.vorname(n.absender), text: n.text, link: Marke.link("chat")) }

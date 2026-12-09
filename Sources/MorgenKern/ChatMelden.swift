@@ -45,6 +45,12 @@ public enum ChatMelden {
         return (summe == 1 ? "1 neue Chat-Nachricht" : "\(summe) neue Chat-Nachrichten", t)
     }
 
+    /// Flurfunk (Krankmeldungen, Vertretung) wird immer sofort gemeldet – auch zu Hause, früh morgens und abends
+    public static func istFlurfunk(_ raum: String, flurfunkRaum: String) -> Bool {
+        let f = flurfunkRaum.trimmingCharacters(in: .whitespaces).lowercased()
+        return !f.isEmpty && raum.lowercased().contains(f)
+    }
+
     /// Nächster Zeitpunkt der Zusammenfassung („18:00“): heute, wenn noch nicht vorbei, sonst morgen
     public static func zeitpunkt(_ uhrzeit: String, jetzt: Date = Date()) -> Date {
         let k = Zeit.kalender
