@@ -2,7 +2,7 @@ import XCTest
 @testable import MorgenKern
 
 final class NextcloudTests: XCTestCase {
-    /// PROPFIND-Antwort (wie von nextcloud.teyro.synology.me, Ordner „DammAPP“)
+    /// PROPFIND-Antwort (wie von der Schul-Nextcloud, Ordner „DammAPP“)
     func testOrdnerLesen() {
         let xml = """
         <?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/remote.php/dav/files/clevertouch/DammAPP/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
@@ -14,7 +14,7 @@ final class NextcloudTests: XCTestCase {
         XCTAssertEqual(l[0].etag, "abc123"); XCTAssertEqual(l[0].groesse, 163810); XCTAssertFalse(l[0].ordner)
         XCTAssertEqual(Nextcloud.planName(l[0].name), "Haus 1")
         XCTAssertEqual(Nextcloud.planName(l[1].name), "Turnhalle")
-        XCTAssertEqual(Nextcloud(server: "https://nextcloud.teyro.synology.me/", benutzer: "clevertouch", passwort: "x").url("DammAPP/Pläne")?.absoluteString,
-                       "https://nextcloud.teyro.synology.me/remote.php/dav/files/clevertouch/DammAPP/Pl%C3%A4ne")
+        XCTAssertEqual(Nextcloud(server: "https://cloudfiles.s5586.schuldock.de/", benutzer: "clevertouch", passwort: "x").url("DammAPP/Pläne")?.absoluteString,
+                       "https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/clevertouch/DammAPP/Pl%C3%A4ne")
     }
 }
