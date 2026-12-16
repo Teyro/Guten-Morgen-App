@@ -42,8 +42,15 @@ public struct Nextcloud: Sendable {
         var s = server.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.hasSuffix("/") { s.removeLast() }
         if !s.hasPrefix("http") { s = "https://" + s }
-        let teile = ([pfadName] + pfad.split(separator: "/").map(String.init)).map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? $0 }
-        return URL(string: s + "/remote.php/dav/files/" + teile.joined(separator: "/"))
+        let kodiert = { (t: String) in t.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? t }
+        let marke = "/remote.php/dav/files/"
+        // Volle WebDAV-Adresse samt Datenordner („…/remote.php/dav/files/<ID>/NAS/cleverTouch/App Daten“) – wie bei DammAPP Android
+        if let r = s.range(of: marke) {
+            let basis = s[r.upperBound...].split(separator: "/").map { kodiert(String($0).removingPercentEncoding ?? String($0)) }
+            return URL(string: String(s[..<r.lowerBound]) + marke + (basis + pfad.split(separator: "/").map { kodiert(String($0)) }).joined(separator: "/"))
+        }
+        let teile = ([pfadName] + pfad.split(separator: "/").map(String.init)).map(kodiert)
+        return URL(string: s + marke + teile.joined(separator: "/"))
     }
 
     func anfrage(_ u: URL, methode: String = "GET") -> URLRequest {
@@ -242,6 +249,7 @@ extension Nextcloud {
             let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? "" : (URL(string: t.hasPrefix("http") ? t : "https://" + t)?.host ?? "").lowercased()
         }
+        if eingetragen.contains("/remote.php/") { return eingetragen.trimmingCharacters(in: .whitespacesAndNewlines) }   // volle WebDAV-Adresse bleibt
         let h = host(eingetragen), i = host(iserv)
         if h.hasPrefix("cloudfiles.") { return "https://" + h }
         if h.hasSuffix("schuldock.de") { return "https://cloudfiles." + h }

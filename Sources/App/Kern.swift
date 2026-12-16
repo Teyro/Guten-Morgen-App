@@ -30,7 +30,7 @@ final class Kern {
     var wolke: Nextcloud.Anmeldung? = nil {
         didSet { if !vorschau { Schluesselbund.speichern(wolke.flatMap { (try? JSONEncoder().encode($0)).map { String(decoding: $0, as: UTF8.self) } } ?? "", "wolke") } }
     }
-    var wolkeServer: String { Nextcloud.cloudServer(einstellungen.nextcloudServer, iserv: einstellungen.iservServer) }
+    var wolkeServer: String { Nextcloud.cloudServer(einstellungen.nextcloudServer.components(separatedBy: "/remote.php/").first ?? "", iserv: einstellungen.iservServer) }
     var nextcloudBereit: Bool { !einstellungen.nextcloudServer.isEmpty && !einstellungen.nextcloudBenutzer.isEmpty && !nextcloudPasswort.isEmpty }
     var untis: UntisStand? { didSet { merke(untis, "untisStand") } }
     /// Stundenpläne anderer: Favoriten (Herz), gefundene Klassen/Lehrkräfte/Räume, offene Sitzung bzw. die Sicherung als Rückfall
@@ -454,12 +454,13 @@ final class Kern {
 
     // MARK: Laden
 
-    /// Schon eingerichtete Geräte: Nextcloud-Zugang aus den Schul-Vorgaben nachholen (der Schul-Code ist das Schul-Ordner-Passwort)
+    /// Schon eingerichtete Geräte: Nextcloud-Zugang aus den Schul-Vorgaben nachholen (der Schul-Code ist das Schul-Ordner-Passwort) –
+    /// auch, wenn noch die alte Cloud (Synology) eingetragen ist: seit 16.12.2026 liegen die Daten in der Schul-Cloud
     private func nextcloudNachruesten() async {
-        guard nextcloudPasswort.isEmpty, !schulOrdnerPasswort.isEmpty else { return }
+        guard nextcloudPasswort.isEmpty || einstellungen.nextcloudServer.contains(".synology.me"), !schulOrdnerPasswort.isEmpty else { return }
         let d = UserDefaults.standard
-        guard Date().timeIntervalSince1970 - d.double(forKey: "vorgabenVersucht2") > 12 * 3600 else { return }
-        d.set(Date().timeIntervalSince1970, forKey: "vorgabenVersucht2")
+        guard Date().timeIntervalSince1970 - d.double(forKey: "vorgabenVersucht3") > 12 * 3600 else { return }
+        d.set(Date().timeIntervalSince1970, forKey: "vorgabenVersucht3")
         guard let v = try? await SchulVorgaben.laden(code: schulOrdnerPasswort), !v.nextcloudPasswort.isEmpty else { return }
         var e = einstellungen
         // ohne Passwort ist der Schul-Zugang ohnehin tot – von Hand Eingetragenes (z. B. die eigene E-Mail) ersetzen

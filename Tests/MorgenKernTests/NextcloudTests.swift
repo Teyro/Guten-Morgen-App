@@ -16,5 +16,9 @@ final class NextcloudTests: XCTestCase {
         XCTAssertEqual(Nextcloud.planName(l[1].name), "Turnhalle")
         XCTAssertEqual(Nextcloud(server: "https://cloudfiles.s5586.schuldock.de/", benutzer: "clevertouch", passwort: "x").url("DammAPP/Pläne")?.absoluteString,
                        "https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/clevertouch/DammAPP/Pl%C3%A4ne")
+        // volle WebDAV-Adresse samt Datenordner (Schuldock: ID ≠ Anmeldename)
+        let voll = Nextcloud(server: "https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/abc-1/NAS/cleverTouch/App Daten", benutzer: "abc-1", passwort: "x")
+        XCTAssertEqual(voll.url("DammAPP/kuerzel.json")?.absoluteString, "https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/abc-1/NAS/cleverTouch/App%20Daten/DammAPP/kuerzel.json")
+        XCTAssertEqual(Nextcloud.cloudServer("https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/abc-1/NAS", iserv: ""), "https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/abc-1/NAS")
     }
 }
