@@ -758,8 +758,8 @@ struct EinstellungenAnsicht: View {
 
             Section {
                 LabeledContent("Server") { TextField("https://…", text: $k.einstellungen.nextcloudServer).multilineTextAlignment(.trailing).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled() }
-                LabeledContent("Benutzer") { TextField("Benutzer", text: $k.einstellungen.nextcloudBenutzer).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled() }
-                SecureField("App-Passwort", text: $k.nextcloudPasswort)
+                LabeledContent("Benutzer") { TextField("Benutzer", text: $k.einstellungen.nextcloudBenutzer).textContentType(.username).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                SecureField("App-Passwort", text: $k.nextcloudPasswort).textContentType(.password)
             } header: { Text("Nextcloud der Schule") } footer: { Text("Kommt mit dem Schul-Code im Einrichtungs-Assistenten von selbst. Ohne eigenen Untis-Zugang holt die App deinen Stundenplan aus der Untis-Sicherung dort – eine Übergangslösung, die später abgeschaltet wird; ein eigener Untis-Zugang wird empfohlen und hat immer Vorrang.") }
 
             Section {
@@ -772,9 +772,9 @@ struct EinstellungenAnsicht: View {
                     if QRScanner.verfuegbar { Button { scannen = true } label: { Label("QR-Code „Untis Mobile“ scannen", systemImage: "qrcode.viewfinder") } }
                     LabeledContent("Url") { TextField("hh5586.webuntis.com", text: $k.einstellungen.untisLink).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL) }
                     LabeledContent("Schule") { TextField("hh5586", text: $k.einstellungen.untisSchule).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled() }
-                    LabeledContent("Benutzer") { TextField("Sta", text: $k.einstellungen.untisBenutzer).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                    LabeledContent("Benutzer") { TextField("Sta", text: $k.einstellungen.untisBenutzer).textContentType(.username).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled() }
                     LabeledContent("Schlüssel") { SecureField("aus „Untis Mobile“", text: $k.untisSchluessel).multilineTextAlignment(.trailing).textInputAutocapitalization(.characters).autocorrectionDisabled() }
-                    SecureField("Passwort (nur ohne zweiten Faktor)", text: $k.untisPasswort)
+                    SecureField("Passwort (nur ohne zweiten Faktor)", text: $k.untisPasswort).textContentType(.password)
                     Toggle("Als „Mein Stundenplan“ übernehmen", isOn: $k.einstellungen.untisUebernehmen)
                     SecureField("Schul-Ordner-Passwort (Untis-Sicherung)", text: $k.schulOrdnerPasswort)
                     Button("Jetzt laden") { Task { await kern.untisLaden(erzwingen: true); kern.meldung = kern.untisFehler.isEmpty ? "Stundenplan aus WebUntis geladen" : kern.untisFehler } }
@@ -812,8 +812,8 @@ struct EinstellungenAnsicht: View {
                 Toggle("Speiseplan zeigen", isOn: $k.einstellungen.mensa)
                 if kern.einstellungen.mensa {
                     TextField("Adresse des Kantinen-Portals (https://…)", text: $k.einstellungen.mensaAdresse).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    TextField("Benutzername", text: $k.einstellungen.mensaBenutzer).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Passwort", text: $k.mensaPasswort)
+                    TextField("Benutzername", text: $k.einstellungen.mensaBenutzer).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Passwort", text: $k.mensaPasswort).textContentType(.password)
                 }
             } header: { Text("Mensa") } footer: { Text("Das Essen des Tages aus dem Kantinen-Portal (PCA) – dieselben Zugangsdaten wie im Browser. Bestellte Gerichte stehen vorne.") }
 
@@ -849,8 +849,8 @@ struct EinstellungenAnsicht: View {
                 Toggle("Störungsmeldungen", isOn: $k.einstellungen.stoerungen)
                 if kern.einstellungen.abwesenheiten || kern.einstellungen.stoerungen {
                     TextField("IServ-Adresse, z. B. schule.de", text: $k.einstellungen.iservServer).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    TextField("Benutzername", text: $k.einstellungen.iservBenutzer).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Passwort", text: $k.iservPasswort)
+                    TextField("Benutzername", text: $k.einstellungen.iservBenutzer).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Passwort", text: $k.iservPasswort).textContentType(.password)
                     SecureField("2FA-Schlüssel (optional)", text: $k.totpGeheim)
                     TextField("Ich bin (Name in Kommentaren, leer = automatisch)", text: $k.einstellungen.ichName).autocorrectionDisabled()
                     if kern.einstellungen.abwesenheiten {
@@ -901,6 +901,9 @@ struct EinstellungenAnsicht: View {
                 Toggle("Mitteilungen bei neuen Störungen und Aufgaben", isOn: $k.einstellungen.mitteilungen)
                     .onChange(of: kern.einstellungen.mitteilungen) { _, an in if an { Task { _ = await Melder.erlauben(); await kern.widgetUebergeben(erzwingen: true) } } }
             } header: { Text("Mitteilungen") } footer: { Text("Geprüft wird, wenn sich das Widget aktualisiert (mehrmals am Tag, morgens alle 10 Minuten) – dafür muss das Widget auf dem Home-Bildschirm liegen.") }
+            Section {
+                Toggle("App sperren", isOn: $k.einstellungen.appSperre)
+            } header: { Text("Sicherheit") } footer: { Text("Beim Öffnen fragt das iPhone nach Face ID, Touch ID oder dem Code. Passwörter in den Zugangsfeldern schlägt der iCloud-Schlüsselbund bzw. dein Passwortmanager vor. Nextcloud und das DammDashboard melden sich in Safari an – dort gehen Passkeys.") }
             Section {
                 Toggle("Neue Chat-Nachrichten", isOn: $k.einstellungen.chatMelden)
                     .onChange(of: kern.einstellungen.chatMelden) { _, an in if an { Task { _ = await Melder.erlauben() } } }

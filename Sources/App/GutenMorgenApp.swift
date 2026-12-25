@@ -33,6 +33,7 @@ struct GutenMorgenApp: App {
             Group {
                 if kern.vorschau, ProcessInfo.processInfo.environment["GM_ANSICHT"] == "widget" { WidgetGalerie() } else { HauptAnsicht(kern: kern) }
             }
+                .modifier(AppSperre(an: kern.einstellungen.appSperre && !kern.vorschau))
                 .onOpenURL { url in
                     // gutenmorgen://vorlesen (z. B. aus einem Kurzbefehl nach dem Wecker), gutenmorgen://gutenacht
                     switch url.host {

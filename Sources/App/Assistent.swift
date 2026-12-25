@@ -90,7 +90,7 @@ struct EinrichtungsAssistent: View {
                 Section("Nextcloud der Schule (für die Untis-Sicherung)") {
                     TextField("Server, z. B. https://cloud.schule.de", text: $k.einstellungen.nextcloudServer).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Benutzer", text: $k.einstellungen.nextcloudBenutzer).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("App-Passwort", text: $k.nextcloudPasswort)
+                    SecureField("App-Passwort", text: $k.nextcloudPasswort).textContentType(.password)
                 }
             }
         case .kuerzel:
