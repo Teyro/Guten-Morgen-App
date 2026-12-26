@@ -1,6 +1,7 @@
 #if !SCHULE
 import WidgetKit
 import SwiftUI
+import MorgenKern
 
 struct MuckiEintrag: TimelineEntry {
     let date: Date
