@@ -125,7 +125,12 @@ enum Melder {
         c.sound = .default
         c.userInfo = ["link": link]
         c.threadIdentifier = link
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+        // ohne App-Gruppe (Signulous) merken sich App und Widget getrennt, was schon gemeldet ist – dieselbe Mitteilung nicht zweimal klingeln lassen
+        let z = UNUserNotificationCenter.current()
+        z.getDeliveredNotifications { da in
+            guard !da.contains(where: { $0.request.identifier == id }) else { return }
+            z.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+        }
     }
 
     /// Neue Version auf GitHub: einmal je Version melden (Tippen öffnet die Release-Seite mit der IPA)
