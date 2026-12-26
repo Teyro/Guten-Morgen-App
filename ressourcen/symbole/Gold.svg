@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1e"/><stop offset="1" stop-color="#000"/></linearGradient><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe7a1"/><stop offset=".5" stop-color="#e0b04f"/><stop offset="1" stop-color="#a8741f"/></linearGradient><clipPath id="o"><rect width="1024" height="640"/></clipPath></defs>
+<rect width="1024" height="1024" fill="url(#b)"/>
+<g stroke="#e0b04f" stroke-width="18" stroke-linecap="round" transform="translate(512 640)"><g id="r"><line x1="0" y1="-280" x2="0" y2="-400"/></g>
+<use href="#r" transform="rotate(-72)"/><use href="#r" transform="rotate(-54)"/><use href="#r" transform="rotate(-36)"/><use href="#r" transform="rotate(-18)"/><use href="#r" transform="rotate(18)"/><use href="#r" transform="rotate(36)"/><use href="#r" transform="rotate(54)"/><use href="#r" transform="rotate(72)"/></g>
+<circle cx="512" cy="640" r="230" fill="url(#g)" clip-path="url(#o)"/>
+<rect x="160" y="660" width="704" height="18" rx="9" fill="url(#g)"/>
+<rect x="300" y="720" width="424" height="14" rx="7" fill="url(#g)" opacity=".6"/>
+</svg>

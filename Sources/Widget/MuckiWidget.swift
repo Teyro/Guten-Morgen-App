@@ -24,6 +24,7 @@ struct MuckiWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Mucki.kind, provider: MuckiZeitleiste()) { e in
             MuckiAnsicht(seit: e.seit, jetzt: e.date)
+                .widgetURL(URL(string: Marke.link("mucki")))
                 .containerBackground(for: .widget) { MuckiGrund() }
         }
         .configurationDisplayName("Mucki + Mucki")

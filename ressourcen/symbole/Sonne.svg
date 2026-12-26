@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#fff4dc"/>
+<g fill="#ff9f1c" transform="translate(512 512)">
+<g id="r"><rect x="-38" y="-410" width="76" height="130" rx="38"/></g>
+<use href="#r" transform="rotate(30)"/><use href="#r" transform="rotate(60)"/><use href="#r" transform="rotate(90)"/><use href="#r" transform="rotate(120)"/><use href="#r" transform="rotate(150)"/><use href="#r" transform="rotate(180)"/><use href="#r" transform="rotate(210)"/><use href="#r" transform="rotate(240)"/><use href="#r" transform="rotate(270)"/><use href="#r" transform="rotate(300)"/><use href="#r" transform="rotate(330)"/></g>
+<circle cx="512" cy="512" r="240" fill="#ffc93c"/>
+<g fill="none" stroke="#7a3e00" stroke-width="26" stroke-linecap="round"><path d="M400 480 q35 30 70 0"/><path d="M554 480 q35 30 70 0"/><path d="M420 580 q92 80 184 0"/></g>
+<circle cx="380" cy="560" r="30" fill="#ff8a65" opacity=".6"/><circle cx="644" cy="560" r="30" fill="#ff8a65" opacity=".6"/>
+</svg>

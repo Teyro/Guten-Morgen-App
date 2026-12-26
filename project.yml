@@ -45,6 +45,8 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: ressourcen/App.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: GutenMorgenIcon
+        # alternative Symbole (Einstellungen → Aussehen), Vorlagen in ressourcen/symbole, erzeugt mit scripts/alternativ-symbole.cjs
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "SymbolBerge SymbolCroissant SymbolGold SymbolHerz SymbolKaffee SymbolMeer SymbolNacht SymbolSonne SymbolSonnenaufgang SymbolWecker"
         TARGETED_DEVICE_FAMILY: "1,2"
   GutenMorgenWidget:
     type: app-extension

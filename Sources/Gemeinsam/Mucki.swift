@@ -10,12 +10,14 @@ enum Mucki {
     /// 31.12.2025, 22:23 Uhr
     static let vorgabe: Date = kalender.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 22, minute: 23))!
 
-    /// Als Sekunden gespeichert (so kann die Einstellung @AppStorage nutzen)
-    static let schluesselSekunden = "muckiSeit"
-    static var seit: Date {
-        let s = MorgenAblage.defaults.double(forKey: schluesselSekunden)
+    /// Beginn aus den Einstellungen (App: kern.einstellungen, Widget: WidgetSpeicher – kommt so auch ohne App-Gruppe an)
+    static func seit(_ e: MorgenEinstellungen?) -> Date {
+        // bis 26.12.25 lag der Wert unter „muckiSeit“ in der App-Gruppe
+        let eigen = e?.muckiSeit ?? 0
+        let s = eigen > 0 ? eigen : MorgenAblage.defaults.double(forKey: "muckiSeit")
         return s > 0 ? Date(timeIntervalSince1970: s) : vorgabe
     }
+    static var seit: Date { seit(WidgetSpeicher.einstellungen()?.0) }
 
     /// Ganze Tage, Stunden, Minuten seit [seit] (nach Kalender, Sommerzeit zählt richtig); vor dem Beginn alles 0
     static func zeit(seit: Date, jetzt: Date) -> (tage: Int, stunden: Int, minuten: Int) {
