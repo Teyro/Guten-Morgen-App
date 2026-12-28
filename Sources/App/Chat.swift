@@ -67,6 +67,8 @@ import MorgenKern
                     if let d = Matrix.direkt(j) { direkt = d }
                     (raeume, weiter) = Matrix.einarbeiten(j, in: raeume, ich: m.ich, direkt: direkt)
                     fehler = ""; laedt = false
+                    // schon im offenen Chat gesehen – nicht später noch einmal als Mitteilung (im Hintergrund meldet der Melder)
+                    if UIApplication.shared.applicationState == .active { MorgenAblage.defaults.set(weiter, forKey: "chatWeiter") }
                     profileNachladen()
                     sichern()
                 } catch Matrix.Fehler.anmeldung where matrix != nil {

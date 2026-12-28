@@ -32,15 +32,20 @@ enum Wecker {
                 if m.authorizationState != .authorized {
                     guard try await m.requestAuthorization() == .authorized else { return "Wecker nicht erlaubt – in den iPhone-Einstellungen bei „Guten Morgen“ erlauben." }
                 }
-                if let alt = UserDefaults.standard.string(forKey: schluessel).flatMap(UUID.init(uuidString:)) { try? m.cancel(id: alt) }
-                UserDefaults.standard.removeObject(forKey: schluessel)
-                UserDefaults.standard.removeObject(forKey: zeitSchluessel)
-                guard let datum, datum > Date() else { return "Kein Wecker gestellt." }
+                let alt = UserDefaults.standard.string(forKey: schluessel).flatMap(UUID.init(uuidString:))
+                guard let datum, datum > Date() else {
+                    if let alt { try? m.cancel(id: alt) }
+                    UserDefaults.standard.removeObject(forKey: schluessel)
+                    UserDefaults.standard.removeObject(forKey: zeitSchluessel)
+                    return "Kein Wecker gestellt."
+                }
                 let id = UUID()
                 let alarm = AlarmPresentation.Alert(title: "Guten Morgen", stopButton: AlarmButton(text: "Aus", textColor: .white, systemImageName: "sun.max.fill"))
                 let attribute = AlarmAttributes<WeckerDaten>(presentation: AlarmPresentation(alert: alarm), tintColor: .orange)
                 let konfiguration = AlarmManager.AlarmConfiguration<WeckerDaten>(schedule: .fixed(datum), attributes: attribute)
                 _ = try await m.schedule(id: id, configuration: konfiguration)
+                // erst jetzt den alten löschen – klappt das Stellen nicht, klingelt wenigstens der alte
+                if let alt { try? m.cancel(id: alt) }
                 UserDefaults.standard.set(id.uuidString, forKey: schluessel)
                 UserDefaults.standard.set(datum.timeIntervalSince1970, forKey: zeitSchluessel)
                 let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EEEE, HH:mm"

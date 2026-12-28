@@ -61,7 +61,8 @@ public enum Kuerzel {
         ersterAbgleich ? nextcloud.merging(lokal) { n, _ in n } : nextcloud
     }
 
-    public static func lesen(_ d: Data) -> [String: String] { (try? JSONDecoder().decode([String: String].self, from: d)) ?? [:] }
+    /// Wirft bei unlesbarem Inhalt – als „leer“ gelesen, würde die nächste Änderung die Tabelle der Schule überschreiben
+    public static func lesen(_ d: Data) throws -> [String: String] { try d.isEmpty ? [:] : JSONDecoder().decode([String: String].self, from: d) }
     public static func daten(_ t: [String: String]) -> Data {
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .prettyPrinted]
         return (try? e.encode(t)) ?? Data("{}".utf8)

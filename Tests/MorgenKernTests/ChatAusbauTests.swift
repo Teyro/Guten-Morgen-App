@@ -172,7 +172,8 @@ final class KuerzelTests: XCTestCase {
     func testAbgleich() {
         XCTAssertEqual(Kuerzel.zusammen(nextcloud: ["STA": "Stake"], lokal: ["STA": "Alt", "MEY": "Meyer"], ersterAbgleich: true), ["STA": "Stake", "MEY": "Meyer"])
         XCTAssertEqual(Kuerzel.zusammen(nextcloud: ["STA": "Stake"], lokal: ["MEY": "Meyer"], ersterAbgleich: false), ["STA": "Stake"])
-        XCTAssertEqual(Kuerzel.lesen(Kuerzel.daten(t)), t)
+        XCTAssertEqual(try Kuerzel.lesen(Kuerzel.daten(t)), t)
+        XCTAssertThrowsError(try Kuerzel.lesen(Data("<html>".utf8)))
     }
 
     func testSicherungFaellig() {
@@ -329,7 +330,8 @@ final class ZuordnungTests: XCTestCase {
         XCTAssertEqual(Zuordnung.zusammen(nextcloud: n, lokal: l, ersterAbgleich: true), Zuordnung(gruppen: ["A", "B"], personen: ["x": "A", "y": "B"]))
         XCTAssertEqual(Zuordnung.zusammen(nextcloud: n, lokal: l, ersterAbgleich: false), n)
         XCTAssertEqual(Zuordnung.zusammen(nextcloud: nil, lokal: l, ersterAbgleich: true), l)
-        XCTAssertEqual(Zuordnung.lesen(n.daten()), n)
+        XCTAssertEqual(try Zuordnung.lesen(n.daten()), n)
+        XCTAssertThrowsError(try Zuordnung.lesen(Data("<html>".utf8)))
     }
 }
 

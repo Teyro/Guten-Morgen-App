@@ -63,7 +63,8 @@ public struct Zuordnung: Codable, Equatable, Sendable {
         return Zuordnung(gruppen: n.gruppen + lokal.gruppen.filter { !n.gruppen.contains($0) }, personen: n.personen.merging(lokal.personen) { a, _ in a }).bereinigt
     }
 
-    public static func lesen(_ d: Data) -> Zuordnung? { try? JSONDecoder().decode(Zuordnung.self, from: d) }
+    /// Wirft bei unlesbarem Inhalt (nil = leere Datei) – sonst überschriebe der eigene Stand die Gruppen der Schule
+    public static func lesen(_ d: Data) throws -> Zuordnung? { try d.isEmpty ? nil : JSONDecoder().decode(Zuordnung.self, from: d) }
     public func daten() -> Data {
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .prettyPrinted]
         return (try? e.encode(self)) ?? Data("{}".utf8)

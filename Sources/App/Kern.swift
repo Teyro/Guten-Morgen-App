@@ -44,7 +44,9 @@ final class Kern {
     var farbenPersonen: [String: String] { Aufgaben.medienVorgabe.merging(personenFarben) { $1 }.merging(einstellungen.eigeneFarben) { $1 } }
     var untisSucheHinweis = ""
     @ObservationIgnored private var untisSuche: Untis.Suche?
-    @ObservationIgnored private var sicherungDaten: Data?
+    /// täglich neu erzeugt – höchstens eine Stunde behalten
+    @ObservationIgnored private var sicherungDaten: Data? { didSet { sicherungAm = Date() } }
+    @ObservationIgnored private var sicherungAm = Date.distantPast
     @ObservationIgnored private var sicherungLaeuft = false
     var untisFehler = ""
     var postStand: PostStand? { didSet { merke(postStand, "postStand") } }
@@ -79,7 +81,8 @@ final class Kern {
     var farbton: Farbton { Farbton.zu("system") }
 
     var wetter: Wetter?
-    var frei: [FreierTag] = []
+    /// gemerkt: ohne Netz beim Start stellte sich der Wecker sonst auch in den Ferien
+    var frei: [FreierTag] = [] { didSet { merke(frei, "freieTage") } }
     var termine: [Termin] = []
     var erinnerungen: [String] = []
     var post = ""
@@ -166,6 +169,7 @@ final class Kern {
         schulOrdnerPasswort = Schluesselbund.lesen("schulOrdner") ?? ""
         nextcloudPasswort = Schluesselbund.lesen("nextcloud") ?? ""
         wolke = Schluesselbund.lesen("wolke").flatMap { try? JSONDecoder().decode(Nextcloud.Anmeldung.self, from: Data($0.utf8)) }
+        frei = Kern.gemerkt("freieTage") ?? []
         untis = Kern.gemerkt("untisStand")
         postStand = Kern.gemerkt("postStand")
         abwesend = Kern.gemerkt("abwesendStand")
@@ -322,7 +326,7 @@ final class Kern {
 
     /// Stand der Nextcloud; nil = nicht erreichbar (fehlt die Datei noch: leer)
     private func kuerzelEntfernt() async -> [String: String]? {
-        do { return Kuerzel.lesen(try await schulCloud.laden(Kuerzel.datei)) }
+        do { return try Kuerzel.lesen(try await schulCloud.laden(Kuerzel.datei)) }
         catch { return error.localizedDescription.hasSuffix("fehlt.") ? [:] : nil }
     }
 
@@ -354,7 +358,7 @@ final class Kern {
 
     /// Stand der Nextcloud; .some(nil) = Datei fehlt noch, nil = nicht erreichbar
     private func zuordnungEntfernt() async -> Zuordnung?? {
-        do { return .some(Zuordnung.lesen(try await schulCloud.laden(Zuordnung.datei))) }
+        do { return .some(try Zuordnung.lesen(try await schulCloud.laden(Zuordnung.datei))) }
         catch { return error.localizedDescription.hasSuffix("fehlt.") ? .some(nil) : nil }
     }
 
@@ -409,7 +413,7 @@ final class Kern {
     }
 
     private func sicherung() async -> Data? {
-        if let d = sicherungDaten { return d }
+        if let d = sicherungDaten, Date().timeIntervalSince(sicherungAm) < 3600 { return d }
         // zuerst die Nextcloud der Schule (ein Zugang für alles), sonst der Schul-Ordner
         let e = einstellungen
         var d: Data?
@@ -488,7 +492,8 @@ final class Kern {
         async let w = try? Wetter.laden(lat: e.lat, lon: e.lon)
         async let f = try? FreieTage.laden(bundesland: e.bundesland)
         async let p: String = mitPost ? verbindung.postHeute() : ""
-        wetter = await w
+        // ohne Netz den Stand von heute behalten (Glätte weckt früher)
+        if let neu = await w { wetter = neu } else if let s = wetter?.stand, !k.isDateInToday(s) { wetter = nil }
         if let neu = await f { frei = neu }
         post = await p
         if mitPost { await postLaden() }
@@ -666,8 +671,17 @@ final class Kern {
     /// Abgelehnte IServ-Zugangsdaten nicht immer wieder probieren (Kontosperre) – erst nach einer Änderung
     private var iservMerkmal: String { Mensa.merkmal(einstellungen.iservServer + "|" + einstellungen.iservBenutzer, iservPasswort) }
 
+    @ObservationIgnored private var moduleLaeuft = false
+
     func moduleLaden(erzwingen: Bool = false) async {
         guard !vorschau else { return }
+        // nie zwei gleichzeitig: IServ wirft sonst eine der beiden Anmeldungen raus
+        while moduleLaeuft {
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        moduleLaeuft = true
+        defer { moduleLaeuft = false }
         let e = einstellungen
         let d = UserDefaults.standard
         let alt = { (k: String, min: Double) in erzwingen || Date().timeIntervalSince1970 - d.double(forKey: k) > min * 60 }

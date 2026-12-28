@@ -128,7 +128,8 @@ enum Melder {
         // ohne App-Gruppe (Signulous) merken sich App und Widget getrennt, was schon gemeldet ist – dieselbe Mitteilung nicht zweimal klingeln lassen
         let z = UNUserNotificationCenter.current()
         z.getDeliveredNotifications { da in
-            guard !da.contains(where: { $0.request.identifier == id }) else { return }
+            // nur bei gleichem Text: „Vertretungsplan betrifft dich“ hat immer dieselbe Kennung, ein neuer Stand muss klingeln
+            guard !da.contains(where: { $0.request.identifier == id && $0.request.content.title == titel && $0.request.content.body == text }) else { return }
             z.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
         }
     }

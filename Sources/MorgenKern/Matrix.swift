@@ -158,7 +158,8 @@ public struct Matrix: Sendable {
         let (d, a) = try await URLSession.shared.data(for: r)
         let s = (a as? HTTPURLResponse)?.statusCode ?? 0
         let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
-        if s == 401 || s == 403 { throw Fehler.anmeldung }
+        // 403 mit Token = in diesem Raum nicht erlaubt, die Anmeldung gilt weiter (fällt unten in den Server-Fehler)
+        if s == 401 || (s == 403 && token == nil) { throw Fehler.anmeldung }
         guard (200..<300).contains(s) else { throw Fehler.server(s, j["error"] as? String ?? "") }
         return j
     }
